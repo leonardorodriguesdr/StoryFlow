@@ -1063,12 +1063,14 @@ function LoginScreen({
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
   const [message, setMessage] = useState('')
+  const [canResendConfirmation, setCanResendConfirmation] = useState(false)
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setBusy(true)
     setFormError('')
     setMessage('')
+    setCanResendConfirmation(false)
     onClearError()
     try {
       const client = await getSupabaseClient()
@@ -1080,18 +1082,43 @@ function LoginScreen({
         })
         : await client.auth.signInWithPassword({ email: email.trim(), password })
       if (result.error) {
+        const emailNotConfirmed = result.error.code === 'email_not_confirmed'
+        setCanResendConfirmation(emailNotConfirmed)
         setFormError(result.error.code === 'email_not_confirmed'
           ? 'Confirme seu e-mail antes de entrar.'
           : result.error.code === 'weak_password'
             ? 'Escolha uma senha mais forte.'
             : `Não foi possível ${mode === 'signUp' ? 'criar a conta' : 'entrar'}${result.error.code ? ` (${result.error.code})` : ''}.`)
       } else if (mode === 'signUp' && !result.data.session) {
-        setMessage('Conta criada. Confira seu e-mail para confirmar o cadastro antes de entrar.')
+        setCanResendConfirmation(true)
+        setMessage('Conta criada. Abra o link no mesmo navegador usado no cadastro. Se ele expirar, entre novamente para pedir outro.')
       } else {
         setPassword('')
       }
     } catch {
       setFormError('Não foi possível acessar o serviço de contas. Tente novamente.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const resendConfirmation = async () => {
+    setBusy(true)
+    setFormError('')
+    setMessage('')
+    try {
+      const client = await getSupabaseClient()
+      const { error } = await client.auth.resend({
+        type: 'signup',
+        email: email.trim(),
+        options: { emailRedirectTo: window.location.origin },
+      })
+      if (error) throw error
+      setMessage('Enviamos um novo link. Use o e-mail mais recente e abra o link neste mesmo navegador.')
+    } catch (error) {
+      setFormError(error instanceof Error
+        ? `Não foi possível reenviar o link: ${error.message}`
+        : 'Não foi possível reenviar o link de confirmação.')
     } finally {
       setBusy(false)
     }
@@ -1120,7 +1147,10 @@ function LoginScreen({
                 type="email"
                 value={email}
                 required
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(event) => {
+                  setEmail(event.target.value)
+                  setCanResendConfirmation(false)
+                }}
               />
             </label>
             <label className="field">
@@ -1139,6 +1169,16 @@ function LoginScreen({
             <button className="button button-primary button-full" type="submit" disabled={busy}>
               {busy ? 'Aguarde…' : mode === 'signUp' ? 'Criar conta' : 'Entrar'}
             </button>
+            {canResendConfirmation && (
+              <button
+                className="button button-quiet button-full"
+                type="button"
+                disabled={busy}
+                onClick={() => void resendConfirmation()}
+              >
+                Reenviar e-mail de confirmação
+              </button>
+            )}
             <button
               className="button button-quiet button-full"
               type="button"
@@ -1147,6 +1187,7 @@ function LoginScreen({
                 setMode((current) => current === 'signUp' ? 'signIn' : 'signUp')
                 setFormError('')
                 setMessage('')
+                setCanResendConfirmation(false)
               }}
             >
               {mode === 'signUp' ? 'Já tenho uma conta' : 'Criar uma conta'}
