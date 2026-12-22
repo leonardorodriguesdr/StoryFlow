@@ -2048,6 +2048,17 @@ h3 {
   text-align: right;
 }
 
+.welcome-banner {
+  margin-top: 16px;
+  padding: 11px 15px;
+  color: #71392c;
+  border-radius: 12px;
+  background: #fff3ef;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 :root[data-theme="dark"] .account-screen {
   color: #f1eff2;
   background:
@@ -2081,6 +2092,11 @@ h3 {
 
 :root[data-theme="dark"] .app-shell {
   color: #f1eff2;
+}
+
+:root[data-theme="dark"] .welcome-banner {
+  color: #f1d1c6;
+  background: #382928;
 }
 
 :root[data-theme="dark"] .topbar {

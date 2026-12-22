@@ -122,6 +122,12 @@ function formatTime(date: Date): string {
   return `${new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(date)}`
 }
 
+function displayNameForSession(session: Session): string {
+  const fullName = session.user.user_metadata.full_name
+  if (typeof fullName === 'string' && fullName.trim()) return fullName.trim()
+  return session.user.email?.split('@')[0]?.trim() || 'criativa'
+}
+
 function eventCategoryId(event: EventRecord, data: AppData): string | undefined {
   return data.plans.find((plan) => plan.id === event.planId)?.categoryId ?? event.categoryId
 }
@@ -860,6 +866,10 @@ function App() {
         </button>
       </header>
 
+      <div className="welcome-banner" role="status">
+        Bem-vindo, {displayNameForSession(authSession)}!
+      </div>
+
       {cloudSaveStatus === 'saving' && (
         <div className="cloud-save-status" role="status">Salvando na sua conta…</div>
       )}
@@ -1058,6 +1068,7 @@ function LoginScreen({
   onClearError: () => void
 }) {
   const [mode, setMode] = useState<'signIn' | 'signUp'>('signIn')
+  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1067,6 +1078,10 @@ function LoginScreen({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (mode === 'signUp' && !name.trim()) {
+      setFormError('Informe seu nome.')
+      return
+    }
     setBusy(true)
     setFormError('')
     setMessage('')
@@ -1078,7 +1093,10 @@ function LoginScreen({
         ? await client.auth.signUp({
           email: email.trim(),
           password,
-          options: { emailRedirectTo: window.location.origin },
+          options: {
+            emailRedirectTo: window.location.origin,
+            data: { full_name: name.trim() },
+          },
         })
         : await client.auth.signInWithPassword({ email: email.trim(), password })
       if (result.error) {
@@ -1140,6 +1158,18 @@ function LoginScreen({
           </p>
         ) : (
           <form className="account-form" onSubmit={(event) => void submit(event)}>
+            {mode === 'signUp' && (
+              <label className="field">
+                <span>Nome</span>
+                <input
+                  autoComplete="name"
+                  type="text"
+                  value={name}
+                  required
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </label>
+            )}
             <label className="field">
               <span>E-mail</span>
               <input
