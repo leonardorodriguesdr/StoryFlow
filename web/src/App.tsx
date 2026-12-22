@@ -25,7 +25,9 @@ import {
   copyLegacyContracts,
   deleteUserContracts,
   loadUserWorkspace,
+  readUserAvatar,
   readUserContract,
+  saveUserAvatar,
   saveUserContract,
   saveUserWorkspace,
 } from './workspace'
@@ -49,7 +51,8 @@ type ModalState =
   | { type: 'delete-event'; event: EventRecord }
   | { type: 'delete-partner'; partner: Partner }
   | { type: 'conditions' }
-  | { type: 'notifications' }
+  | { type: 'settings' }
+  | { type: 'notifications'; returnToSettings?: boolean }
   | null
 
 const reminderOptions: { value: Reminder; label: string }[] = [
@@ -197,6 +200,9 @@ function App() {
   const [pushStatus, setPushStatus] = useState<'inactive' | 'syncing' | 'ready' | 'error'>('inactive')
   const [pushError, setPushError] = useState<string | null>(null)
   const [pushRefresh, setPushRefresh] = useState(0)
+  const [avatar, setAvatar] = useState<{ userId: string; url: string } | null>(null)
+  const [avatarError, setAvatarError] = useState<string | null>(null)
+  const [avatarRefresh, setAvatarRefresh] = useState(0)
   const toastTimer = useRef<number | null>(null)
   const pushSyncQueue = useRef<Promise<void>>(Promise.resolve())
   const dataWriteQueue = useRef<Promise<void>>(Promise.resolve())
@@ -221,6 +227,8 @@ function App() {
       if (!active) return
       const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
         if (authSessionRef.current?.user.id !== session?.user.id) {
+          setAvatar(null)
+          setAvatarError(null)
           setPushSubscribed(false)
           setPushStatus('inactive')
           setPushError(null)
@@ -265,6 +273,32 @@ function App() {
       unsubscribe?.()
     }
   }, [])
+
+  const avatarUserId = authSession?.user.id
+  const avatarPath = authSession?.user.user_metadata.avatar_path
+  useEffect(() => {
+    let active = true
+    let objectUrl: string | null = null
+
+    if (!avatarUserId || avatarPath !== `${avatarUserId}/profile/avatar`) {
+      return () => { active = false }
+    }
+
+    void readUserAvatar(avatarUserId).then((blob) => {
+      if (!active) return
+      objectUrl = URL.createObjectURL(blob)
+      setAvatar({ userId: avatarUserId, url: objectUrl })
+      setAvatarError(null)
+    }).catch((error: unknown) => {
+      if (!active) return
+      setAvatarError(error instanceof Error ? error.message : 'Não foi possível carregar a foto de perfil.')
+    })
+
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [avatarUserId, avatarPath, avatarRefresh])
 
   useEffect(() => {
     const userId = authSession?.user.id
@@ -769,11 +803,59 @@ function App() {
     })
   }
 
-  const handleToggleTheme = () => {
-    const theme: Theme = dataRef.current.theme === 'light' ? 'dark' : 'light'
+  const handleSaveProfile = async (name: string, avatarFile: File | null) => {
+    const currentSession = authSessionRef.current
+    if (!currentSession) throw new Error('Sua sessão expirou. Entre novamente.')
+
+    const existingAvatarPath = `${currentSession.user.id}/profile/avatar`
+    let avatarPath = currentSession.user.user_metadata.avatar_path === existingAvatarPath
+      ? existingAvatarPath
+      : null
+    if (avatarFile) {
+      avatarPath = await saveUserAvatar(currentSession.user.id, avatarFile)
+    }
+
+    const client = await getSupabaseClient()
+    const { data: { user }, error } = await client.auth.updateUser({
+      data: { full_name: name.trim(), avatar_path: avatarPath },
+    })
+    if (error) throw error
+    if (!user) throw new Error('O Supabase não retornou o perfil atualizado.')
+
+    const updatedSession = { ...currentSession, user }
+    authSessionRef.current = updatedSession
+    setAuthSession(updatedSession)
+    setAvatarRefresh((refresh) => refresh + 1)
+    showToast('Perfil atualizado.')
+  }
+
+  const handleChangePassword = async (currentPassword: string, newPassword: string) => {
+    const currentSession = authSessionRef.current
+    const email = currentSession?.user.email
+    if (!currentSession || !email) throw new Error('Não foi possível identificar a conta atual.')
+
+    const client = await getSupabaseClient()
+    const { error: verificationError } = await client.auth.signInWithPassword({
+      email,
+      password: currentPassword,
+    })
+    if (verificationError) throw new Error('A senha atual não está correta.')
+
+    const { error } = await client.auth.updateUser({ password: newPassword })
+    if (error) throw error
+    showToast('Senha alterada.')
+  }
+
+  const handleSetTheme = (theme: Theme) => {
+    if (dataRef.current.theme === theme) return
     void updateData((current) => ({ ...current, theme })).catch((error: unknown) => {
       showToast(error instanceof Error ? error.message : 'Não foi possível alterar o tema.')
     })
+  }
+
+  const handleToggleTheme = () => {
+    const theme: Theme = dataRef.current.theme === 'light' ? 'dark' : 'light'
+    handleSetTheme(theme)
   }
 
   const handleSignOut = async () => {
@@ -863,6 +945,17 @@ function App() {
         >
           <Icon name="bell" />
           <span className="notification-dot" />
+        </button>
+        <button
+          className="profile-button"
+          type="button"
+          aria-label="Abrir configurações da conta"
+          title="Configurações da conta"
+          onClick={() => setModal({ type: 'settings' })}
+        >
+          {avatar?.userId === authSession.user.id && avatar.url
+            ? <img src={avatar.url} alt="" />
+            : <span>{initialsForName(displayNameForSession(authSession))}</span>}
         </button>
       </header>
 
@@ -975,6 +1068,23 @@ function App() {
           onSave={handleSaveConditions}
         />
       )}
+      {modal?.type === 'settings' && (
+        <AccountSettingsPanel
+          session={authSession}
+          avatarUrl={avatar?.userId === authSession.user.id ? avatar.url : null}
+          avatarError={avatarError}
+          theme={data.theme}
+          notificationPermission={notificationPermission}
+          pushSubscribed={pushSubscribed}
+          pushStatus={pushStatus}
+          onSaveProfile={handleSaveProfile}
+          onSetTheme={handleSetTheme}
+          onOpenNotifications={() => setModal({ type: 'notifications', returnToSettings: true })}
+          onChangePassword={handleChangePassword}
+          onSignOut={() => void handleSignOut()}
+          onClose={() => setModal(null)}
+        />
+      )}
       {modal?.type === 'notifications' && (
         <NotificationsPanel
           events={data.events}
@@ -989,7 +1099,7 @@ function App() {
           onEnablePush={handleEnablePush}
           onDisablePush={handleDisablePush}
           onSignOut={handleSignOut}
-          onClose={() => setModal(null)}
+          onClose={() => setModal(modal.returnToSettings ? { type: 'settings' } : null)}
         />
       )}
       {modal?.type === 'delete-event' && (
@@ -2350,6 +2460,256 @@ function NotificationsPanel({
           <p className="subtle-note">No iPhone ou iPad, adicione o StoryFlow à Tela de Início (iOS/iPadOS 16.4 ou posterior). A entrega também depende de conexão e das permissões do aparelho.</p>
         )}
         <button className="button button-quiet button-full" type="button" onClick={onClose}>Fechar</button>
+      </div>
+    </DialogShell>
+  )
+}
+
+function AccountSettingsPanel({
+  session,
+  avatarUrl,
+  avatarError,
+  theme,
+  notificationPermission,
+  pushSubscribed,
+  pushStatus,
+  onSaveProfile,
+  onSetTheme,
+  onOpenNotifications,
+  onChangePassword,
+  onSignOut,
+  onClose,
+}: {
+  session: Session
+  avatarUrl: string | null
+  avatarError: string | null
+  theme: Theme
+  notificationPermission: string
+  pushSubscribed: boolean
+  pushStatus: 'inactive' | 'syncing' | 'ready' | 'error'
+  onSaveProfile: (name: string, avatarFile: File | null) => Promise<void>
+  onSetTheme: (theme: Theme) => void
+  onOpenNotifications: () => void
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>
+  onSignOut: () => void
+  onClose: () => void
+}) {
+  const metadataName = session.user.user_metadata.full_name
+  const [name, setName] = useState(
+    typeof metadataName === 'string' ? metadataName : '',
+  )
+  const [avatarFile, setAvatarFile] = useState<File | null>(null)
+  const [profileBusy, setProfileBusy] = useState(false)
+  const [profileError, setProfileError] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordBusy, setPasswordBusy] = useState(false)
+  const [passwordError, setPasswordError] = useState('')
+  const [passwordMessage, setPasswordMessage] = useState('')
+
+  const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setProfileBusy(true)
+    setProfileError('')
+    try {
+      await onSaveProfile(name, avatarFile)
+      setAvatarFile(null)
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : 'Não foi possível salvar o perfil.')
+    } finally {
+      setProfileBusy(false)
+    }
+  }
+
+  const savePassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setPasswordError('')
+    setPasswordMessage('')
+    if (newPassword !== confirmPassword) {
+      setPasswordError('A nova senha e a confirmação não coincidem.')
+      return
+    }
+
+    setPasswordBusy(true)
+    try {
+      await onChangePassword(currentPassword, newPassword)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setPasswordMessage('Senha alterada com sucesso.')
+    } catch (error) {
+      setPasswordError(error instanceof Error ? error.message : 'Não foi possível alterar a senha.')
+    } finally {
+      setPasswordBusy(false)
+    }
+  }
+
+  const notificationLabel = pushStatus === 'syncing'
+    ? 'Sincronizando…'
+    : pushStatus === 'error'
+      ? 'Erro ao sincronizar'
+      : pushSubscribed
+        ? 'Ativas neste dispositivo'
+        : notificationPermission === 'denied'
+          ? 'Bloqueadas nas permissões do navegador'
+          : 'Desativadas neste dispositivo'
+  const createdAt = new Date(session.user.created_at).toLocaleDateString('pt-BR')
+
+  return (
+    <DialogShell title="Configurações" eyebrow="Sua conta StoryFlow" onClose={onClose} wide>
+      <div className="settings-panel">
+        <section className="settings-section">
+          <div>
+            <h3>Perfil</h3>
+            <p className="settings-description">Atualize seu nome e sua foto de perfil.</p>
+          </div>
+          <form className="settings-form" onSubmit={(event) => void saveProfile(event)}>
+            <div className="settings-profile-row">
+              <div className="settings-avatar">
+                {avatarUrl
+                  ? <img src={avatarUrl} alt="" />
+                  : <span>{initialsForName(name || displayNameForSession(session))}</span>}
+              </div>
+              <label className="field settings-photo-field">
+                <span>Foto (PNG, JPEG, WebP ou AVIF; até 5 MB)</span>
+                <input
+                  type="file"
+                  accept="image/avif,image/jpeg,image/png,image/webp"
+                  onChange={(event) => setAvatarFile(event.target.files?.[0] ?? null)}
+                />
+                <small>{avatarFile?.name ?? 'Nenhum arquivo selecionado'}</small>
+              </label>
+            </div>
+            <label className="field">
+              <span>Nome</span>
+              <input
+                autoComplete="name"
+                maxLength={80}
+                required
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            {(profileError || avatarError) && (
+              <p className="form-error" role="alert">{profileError || avatarError}</p>
+            )}
+            <div className="form-actions">
+              <button className="button button-primary" type="submit" disabled={profileBusy || !name.trim()}>
+                {profileBusy ? 'Salvando…' : 'Salvar perfil'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section className="settings-section">
+          <div>
+            <h3>Aparência</h3>
+            <p className="settings-description">O tema é salvo na sua conta e sincronizado entre dispositivos.</p>
+          </div>
+          <div className="settings-theme-options" role="group" aria-label="Tema do aplicativo">
+            <button
+              className={`settings-theme-option ${theme === 'light' ? 'settings-theme-option-active' : ''}`}
+              type="button"
+              aria-pressed={theme === 'light'}
+              onClick={() => onSetTheme('light')}
+            >
+              Claro
+            </button>
+            <button
+              className={`settings-theme-option ${theme === 'dark' ? 'settings-theme-option-active' : ''}`}
+              type="button"
+              aria-pressed={theme === 'dark'}
+              onClick={() => onSetTheme('dark')}
+            >
+              Escuro
+            </button>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div>
+            <h3>Notificações</h3>
+            <p className="settings-description">Preferências de avisos e lembretes deste dispositivo.</p>
+          </div>
+          <div className="settings-info-row">
+            <span>Notificações push</span>
+            <strong>{notificationLabel}</strong>
+          </div>
+          <button className="button button-outline" type="button" onClick={onOpenNotifications}>
+            Gerenciar notificações
+          </button>
+        </section>
+
+        <section className="settings-section">
+          <div>
+            <h3>Segurança</h3>
+            <p className="settings-description">Confirme sua senha atual antes de escolher uma nova.</p>
+          </div>
+          <form className="settings-form" onSubmit={(event) => void savePassword(event)}>
+            <label className="field">
+              <span>Senha atual</span>
+              <input
+                autoComplete="current-password"
+                type="password"
+                required
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+              />
+            </label>
+            <div className="settings-password-grid">
+              <label className="field">
+                <span>Nova senha</span>
+                <input
+                  autoComplete="new-password"
+                  type="password"
+                  minLength={8}
+                  required
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Confirmar nova senha</span>
+                <input
+                  autoComplete="new-password"
+                  type="password"
+                  minLength={8}
+                  required
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                />
+              </label>
+            </div>
+            {passwordError && <p className="form-error" role="alert">{passwordError}</p>}
+            {passwordMessage && <p className="account-success" role="status">{passwordMessage}</p>}
+            <div className="form-actions">
+              <button className="button button-primary" type="submit" disabled={passwordBusy}>
+                {passwordBusy ? 'Alterando…' : 'Alterar senha'}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section className="settings-section">
+          <div>
+            <h3>Dados da conta</h3>
+            <p className="settings-description">Informações vinculadas ao seu acesso individual.</p>
+          </div>
+          <div className="settings-account-details">
+            <div className="settings-info-row">
+              <span>E-mail</span>
+              <strong>{session.user.email ?? 'Não informado'}</strong>
+            </div>
+            <div className="settings-info-row">
+              <span>Conta criada em</span>
+              <strong>{createdAt}</strong>
+            </div>
+          </div>
+          <button className="button button-quiet" type="button" onClick={onSignOut}>
+            Sair da conta
+          </button>
+        </section>
       </div>
     </DialogShell>
   )

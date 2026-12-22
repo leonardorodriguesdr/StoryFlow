@@ -4,6 +4,15 @@ import { getSupabaseClient } from './supabase'
 import { parseAppData, readLegacyContractFile } from './storage'
 
 const CONTRACTS_BUCKET = 'storyflow-contracts'
+const AVATAR_MAX_SIZE = 5 * 1024 * 1024
+const AVATAR_CONTENT_TYPES = new Set(['image/avif', 'image/jpeg', 'image/png', 'image/webp'])
+
+function userAvatarPath(userId: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+    throw new Error('O identificador da conta é inválido.')
+  }
+  return `${userId}/profile/avatar`
+}
 
 function contractPath(userId: string, contractId: string): string {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(contractId)) {
@@ -87,6 +96,36 @@ export async function deleteUserContracts(userId: string, contractIds: string[])
   const paths = contractIds.map((id) => contractPath(userId, id))
   const { error } = await client.storage.from(CONTRACTS_BUCKET).remove(paths)
   if (error) throw operationError('Não foi possível remover um contrato da sua conta.', error.name)
+}
+
+export async function saveUserAvatar(userId: string, file: File): Promise<string> {
+  if (!AVATAR_CONTENT_TYPES.has(file.type)) {
+    throw new Error('Escolha uma imagem PNG, JPEG, WebP ou AVIF.')
+  }
+  if (file.size > AVATAR_MAX_SIZE) {
+    throw new Error('A foto de perfil deve ter no máximo 5 MB.')
+  }
+
+  const path = userAvatarPath(userId)
+  const client = await getSupabaseClient()
+  const { error } = await client.storage
+    .from(CONTRACTS_BUCKET)
+    .upload(path, file, {
+      cacheControl: '3600',
+      contentType: file.type,
+      upsert: true,
+    })
+  if (error) throw operationError('Não foi possível salvar a foto de perfil.', error.name)
+  return path
+}
+
+export async function readUserAvatar(userId: string): Promise<Blob> {
+  const client = await getSupabaseClient()
+  const { data, error } = await client.storage
+    .from(CONTRACTS_BUCKET)
+    .download(userAvatarPath(userId))
+  if (error) throw operationError('Não foi possível carregar a foto de perfil.', error.name)
+  return data
 }
 
 export async function copyLegacyContracts(
