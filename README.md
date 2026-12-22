@@ -1,6 +1,6 @@
 # StoryFlow
 
-Versão web responsiva do StoryFlow para testar a agenda, os planos e os parceiros pelo navegador. A implementação web fica em [`web/`](./web/); o protótipo SwiftUI original continua em `Storymaker/` como referência.
+Versão web responsiva do StoryFlow para gerenciar agenda, planos e parceiros pelo navegador. A aplicação está em [`web/`](./web/).
 
 ## Executar localmente
 
@@ -25,4 +25,3 @@ Importe o repositório na Vercel e defina `web` como **Root Directory**. O proje
 - A categoria **Parceiros** aceita eventos sem plano pago e os encaminha para a aba Parceiros ao salvar.
 - Eventos e parceiros podem ser excluídos após confirmação. Excluir um parceiro mantém seus eventos, removendo apenas o vínculo; excluir um evento também remove seu contrato armazenado localmente.
 - Os lembretes usam a API de notificações do navegador e dependem da permissão e da página permanecer aberta. Notificações confiáveis com a página fechada exigem uma implementação adicional de push/PWA.
-- A Vercel hospeda o site, mas não transforma este webapp em um app iOS nativo.
