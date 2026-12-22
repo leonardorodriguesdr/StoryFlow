@@ -539,6 +539,128 @@ h3 {
   gap: 4px;
 }
 
+.contracts-intro {
+  margin: -12px 0 18px;
+  color: #77747a;
+  font-size: 13px;
+}
+
+.contract-management-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.contract-management-card {
+  padding: 20px;
+}
+
+.contract-management-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.contract-management-heading h2 {
+  margin: 0 0 4px;
+  color: #252429;
+  font-size: 17px;
+}
+
+.contract-management-heading p {
+  margin: 0 0 3px;
+  color: #5f5b60;
+  font-size: 13px;
+}
+
+.contract-management-heading small {
+  color: #918b8f;
+  font-size: 11px;
+}
+
+.contract-status-badge {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.contract-status-active {
+  color: #31573b;
+  background: #e2efe4;
+}
+
+.contract-status-pending {
+  color: #80520b;
+  background: #fbebcf;
+}
+
+.contract-status-ended {
+  color: #55525a;
+  background: #e6e7eb;
+}
+
+.contract-file-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 16px;
+  padding: 10px;
+  border: 1px solid #ece8e4;
+  border-radius: 13px;
+  background: #fbfaf8;
+}
+
+.contract-file-row .file-icon {
+  width: 39px;
+  height: 39px;
+  border-radius: 12px;
+}
+
+.contract-file-info {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.contract-file-info strong {
+  overflow: hidden;
+  color: #49464a;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contract-file-info small {
+  color: #928b88;
+  font-size: 10px;
+}
+
+.contract-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px;
+}
+
+.contract-form-error {
+  margin: 12px 0 0;
+  color: #a72d21;
+  font-size: 12px;
+}
+
+.contract-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #f0eeeb;
+}
+
 .remove-contract-button {
   display: grid;
   width: 44px;
@@ -1847,6 +1969,36 @@ h3 {
     flex-direction: row;
   }
 
+  .contract-management-card {
+    padding: 15px;
+  }
+
+  .contract-management-heading {
+    flex-direction: column-reverse;
+    gap: 8px;
+    margin-bottom: 13px;
+  }
+
+  .contract-fields-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 11px;
+  }
+
+  .contract-fields-grid .field-full {
+    grid-column: auto;
+  }
+
+  .contract-file-row {
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .contract-file-row .button {
+    min-height: 40px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
   .plan-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 11px;
@@ -2310,6 +2462,7 @@ h3 {
 :root[data-theme="dark"] .conditions-content h2,
 :root[data-theme="dark"] .partner-heading h2,
 :root[data-theme="dark"] .partner-schedule-heading h3,
+:root[data-theme="dark"] .contract-management-heading h2,
 :root[data-theme="dark"] .dialog-header h2,
 :root[data-theme="dark"] .selected-plan-heading,
 :root[data-theme="dark"] .attached-file-info strong {
@@ -2332,6 +2485,9 @@ h3 {
 :root[data-theme="dark"] .partner-exchange > span,
 :root[data-theme="dark"] .partner-event-date,
 :root[data-theme="dark"] .partner-event-details small,
+:root[data-theme="dark"] .contracts-intro,
+:root[data-theme="dark"] .contract-management-heading p,
+:root[data-theme="dark"] .contract-management-heading small,
 :root[data-theme="dark"] .partner-no-events,
 :root[data-theme="dark"] .unlinked-partner-events > p,
 :root[data-theme="dark"] .notification-panel > p,
@@ -2417,9 +2573,37 @@ h3 {
 
 :root[data-theme="dark"] .partner-exchange,
 :root[data-theme="dark"] .selected-plan-card,
-:root[data-theme="dark"] .attached-file {
+:root[data-theme="dark"] .attached-file,
+:root[data-theme="dark"] .contract-file-row {
   border-color: #39373c;
   background: #29272c;
+}
+
+:root[data-theme="dark"] .contract-file-info strong {
+  color: #d2ced5;
+}
+
+:root[data-theme="dark"] .contract-file-info small {
+  color: #a39da7;
+}
+
+:root[data-theme="dark"] .contract-form-actions {
+  border-color: #39373c;
+}
+
+:root[data-theme="dark"] .contract-status-active {
+  color: #b9d8bf;
+  background: #2a392d;
+}
+
+:root[data-theme="dark"] .contract-status-pending {
+  color: #e6c78e;
+  background: #403522;
+}
+
+:root[data-theme="dark"] .contract-status-ended {
+  color: #cbc7d0;
+  background: #38363d;
 }
 
 :root[data-theme="dark"] .partner-exchange p,

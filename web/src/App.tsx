@@ -10,6 +10,8 @@ import {
   type AppData,
   type Category,
   type ContractFile,
+  type ContractPaymentMethod,
+  type ContractStatus,
   type EventRecord,
   type Partner,
   type Plan,
@@ -42,7 +44,8 @@ import {
 import { getSupabaseClient, isSupabaseConfigured } from './supabase'
 import './App.css'
 
-type Tab = 'agenda' | 'planos' | 'parceiros'
+type Tab = 'agenda' | 'planos' | 'parceiros' | 'contratos'
+type ContractDetails = Required<Pick<ContractFile, 'contractName' | 'signedAt' | 'status' | 'paymentMethod'>>
 type ModalState =
   | { type: 'event' }
   | { type: 'plan'; plan?: Plan }
@@ -59,6 +62,19 @@ const reminderOptions: { value: Reminder; label: string }[] = [
   { value: 'atEvent', label: 'No horário' },
   { value: 'oneDayBefore', label: '1 dia antes' },
   { value: 'oneWeekBefore', label: '1 semana antes' },
+]
+
+const contractStatusOptions: { value: ContractStatus; label: string }[] = [
+  { value: 'active', label: 'Ativo' },
+  { value: 'pending', label: 'Pendente' },
+  { value: 'ended', label: 'Encerrado' },
+]
+
+const contractPaymentOptions: { value: ContractPaymentMethod; label: string }[] = [
+  { value: 'unrecorded', label: 'Não informado' },
+  { value: 'deposit', label: 'Sinal pago' },
+  { value: 'full', label: 'À vista' },
+  { value: 'installments', label: 'Parcelado no cartão' },
 ]
 
 const weekDays = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
@@ -641,7 +657,15 @@ function App() {
     let contractId: string | undefined
     if (file) {
       contractId = await saveUserContract(userId, file)
-      contract = { id: contractId, fileName: file.name, fileSize: file.size }
+      contract = {
+        id: contractId,
+        fileName: file.name,
+        fileSize: file.size,
+        contractName: file.name,
+        signedAt: '',
+        status: 'pending',
+        paymentMethod: 'unrecorded',
+      }
     }
 
     const event: EventRecord = {
@@ -668,6 +692,18 @@ function App() {
     setSelectedDay(null)
     setActiveTab(goesToPartners ? 'parceiros' : 'agenda')
     showToast(goesToPartners ? 'Permuta salva em Parceiros.' : 'Evento salvo na agenda.')
+  }
+
+  const handleSaveContractDetails = async (eventId: string, details: ContractDetails) => {
+    await updateData((current) => ({
+      ...current,
+      events: current.events.map((event) =>
+        event.id === eventId && event.contract
+          ? { ...event, contract: { ...event.contract, ...details } }
+          : event,
+      ),
+    }))
+    showToast('Dados do contrato atualizados.')
   }
 
   const handleOpenContract = async (contract: ContractFile) => {
@@ -917,7 +953,9 @@ function App() {
     ? 'Agenda'
     : activeTab === 'planos'
       ? 'Planos'
-      : 'Parceiros'
+      : activeTab === 'parceiros'
+        ? 'Parceiros'
+        : 'Contratos'
 
   return (
     <div className="app-shell" data-theme={data.theme}>
@@ -1010,6 +1048,14 @@ function App() {
             onDeleteEvent={(event) => setModal({ type: 'delete-event', event })}
           />
         )}
+        {activeTab === 'contratos' && (
+          <ContractsPage
+            data={data}
+            onNewEvent={() => setModal({ type: 'event' })}
+            onOpenContract={handleOpenContract}
+            onSaveContract={handleSaveContractDetails}
+          />
+        )}
       </main>
 
       <nav className="bottom-nav" aria-label="Navegação principal">
@@ -1017,6 +1063,7 @@ function App() {
           ['agenda', 'Agenda', 'calendar'],
           ['planos', 'Planos', 'layers'],
           ['parceiros', 'Parceiros', 'users'],
+          ['contratos', 'Contratos', 'file'],
         ] as const).map(([tab, label, icon]) => (
           <button
             type="button"
@@ -1624,7 +1671,7 @@ function EventCard({
           <Icon name="clip" size={15} />
           {contract ? (
               <button type="button" onClick={() => onOpenContract(contract)} title={contract.fileName}>
-                Contrato · {contract.fileName}
+                Contrato · {contract.contractName?.trim() || contract.fileName}
             </button>
           ) : 'Sem contrato'}
         </p>
@@ -1649,6 +1696,174 @@ function EventCard({
           <Icon name="trash" size={17} />
         </button>
       </div>
+    </article>
+  )
+}
+
+function ContractsPage({
+  data,
+  onNewEvent,
+  onOpenContract,
+  onSaveContract,
+}: {
+  data: AppData
+  onNewEvent: () => void
+  onOpenContract: (contract: ContractFile) => void
+  onSaveContract: (eventId: string, details: ContractDetails) => Promise<void>
+}) {
+  const contracts = data.events
+    .filter((event): event is EventRecord & { contract: ContractFile } => Boolean(event.contract))
+    .sort((a, b) => new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime())
+
+  return (
+    <>
+      <PageHeader eyebrow="Documentos dos seus eventos" title="Contratos">
+        <button className="button button-primary" type="button" onClick={onNewEvent}>
+          <Icon name="plus" size={18} />
+          <span>Novo evento</span>
+        </button>
+      </PageHeader>
+      <p className="contracts-intro">Os arquivos e dados abaixo pertencem somente à sua conta.</p>
+      {contracts.length > 0 ? (
+        <div className="contract-management-list">
+          {contracts.map((event) => (
+            <ContractManagementCard
+              event={event}
+              onOpenContract={onOpenContract}
+              onSave={onSaveContract}
+              key={event.id}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="empty-state surface">
+          <span className="empty-icon"><Icon name="file" size={24} /></span>
+          <h3>Nenhum contrato anexado</h3>
+          <p>Ao anexar um contrato na criação de um evento, ele aparecerá nesta aba para consulta e gerenciamento.</p>
+          <button className="button button-outline" type="button" onClick={onNewEvent}>
+            <Icon name="plus" size={17} />Criar evento com contrato
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
+function ContractManagementCard({
+  event,
+  onOpenContract,
+  onSave,
+}: {
+  event: EventRecord & { contract: ContractFile }
+  onOpenContract: (contract: ContractFile) => void
+  onSave: (eventId: string, details: ContractDetails) => Promise<void>
+}) {
+  const { contract } = event
+  const [contractName, setContractName] = useState(contract.contractName ?? contract.fileName)
+  const [signedAt, setSignedAt] = useState(contract.signedAt ?? '')
+  const [status, setStatus] = useState<ContractStatus>(contract.status ?? 'pending')
+  const [paymentMethod, setPaymentMethod] = useState<ContractPaymentMethod>(contract.paymentMethod ?? 'unrecorded')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const selectedStatus = contractStatusOptions.find((option) => option.value === status)
+  const eventDate = new Date(event.startsAt)
+
+  const handleSubmit = async (submitEvent: FormEvent<HTMLFormElement>) => {
+    submitEvent.preventDefault()
+    const normalizedName = contractName.trim()
+    if (!normalizedName) {
+      setError('Informe o nome do contrato.')
+      return
+    }
+
+    setSaving(true)
+    setError(null)
+    try {
+      await onSave(event.id, {
+        contractName: normalizedName,
+        signedAt,
+        status,
+        paymentMethod,
+      })
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Não foi possível salvar os dados do contrato.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <article className="surface contract-management-card">
+      <div className="contract-management-heading">
+        <div>
+          <h2>{contractName.trim() || contract.fileName}</h2>
+          <p>{event.clientName || 'Cliente não informado'} · {event.title}</p>
+          <small>Evento em {formatDay(eventDate, { day: '2-digit', month: 'long', year: 'numeric' })}</small>
+        </div>
+        <span className={`contract-status-badge contract-status-${status}`}>
+          {selectedStatus?.label ?? 'Pendente'}
+        </span>
+      </div>
+
+      <div className="contract-file-row">
+        <span className="file-icon"><Icon name="file" size={19} /></span>
+        <div className="contract-file-info">
+          <strong>{contract.fileName}</strong>
+          <small>{formatBytes(contract.fileSize)}</small>
+        </div>
+        <button className="button button-soft" type="button" onClick={() => onOpenContract(contract)}>
+          <Icon name="arrow" size={16} />Baixar
+        </button>
+      </div>
+
+      <form className="contract-management-form" onSubmit={(submitEvent) => void handleSubmit(submitEvent)}>
+        <div className="contract-fields-grid">
+          <label className="field field-full">
+            Nome do contrato
+            <input
+              type="text"
+              value={contractName}
+              maxLength={120}
+              onChange={(inputEvent) => setContractName(inputEvent.target.value)}
+              required
+            />
+          </label>
+          <label className="field">
+            Data de assinatura
+            <input type="date" value={signedAt} onChange={(inputEvent) => setSignedAt(inputEvent.target.value)} />
+          </label>
+          <label className="field">
+            Status
+            <select
+              value={status}
+              onChange={(inputEvent) => {
+                const nextStatus = contractStatusOptions.find((option) => option.value === inputEvent.target.value)?.value
+                if (nextStatus) setStatus(nextStatus)
+              }}
+            >
+              {contractStatusOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <label className="field field-full">
+            Pagamento
+            <select
+              value={paymentMethod}
+              onChange={(inputEvent) => {
+                const nextMethod = contractPaymentOptions.find((option) => option.value === inputEvent.target.value)?.value
+                if (nextMethod) setPaymentMethod(nextMethod)
+              }}
+            >
+              {contractPaymentOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+        </div>
+        {error && <p className="contract-form-error" role="alert">{error}</p>}
+        <div className="contract-form-actions">
+          <button className="button button-primary" type="submit" disabled={saving}>
+            <Icon name="check" size={17} />{saving ? 'Salvando…' : 'Salvar alterações'}
+          </button>
+        </div>
+      </form>
     </article>
   )
 }

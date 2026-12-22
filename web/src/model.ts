@@ -1,6 +1,8 @@
 export type BillingPeriod = 'Única' | 'Mensal'
 export type Reminder = 'atEvent' | 'oneDayBefore' | 'oneWeekBefore'
 export type Theme = 'light' | 'dark'
+export type ContractStatus = 'active' | 'pending' | 'ended'
+export type ContractPaymentMethod = 'unrecorded' | 'deposit' | 'full' | 'installments'
 export const PARTNER_CATEGORY_ID = 'cat-parceiros'
 
 export interface Category {
@@ -34,6 +36,10 @@ export interface ContractFile {
   id: string
   fileName: string
   fileSize: number
+  contractName?: string
+  signedAt?: string
+  status?: ContractStatus
+  paymentMethod?: ContractPaymentMethod
 }
 
 export interface EventRecord {

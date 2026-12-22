@@ -52,7 +52,11 @@ const isAppData = (value: unknown): value is AppData => {
       isRecord(item.contract) &&
       typeof item.contract.id === 'string' &&
       typeof item.contract.fileName === 'string' &&
-      typeof item.contract.fileSize === 'number'
+      typeof item.contract.fileSize === 'number' &&
+      (item.contract.contractName === undefined || typeof item.contract.contractName === 'string') &&
+      (item.contract.signedAt === undefined || typeof item.contract.signedAt === 'string') &&
+      (item.contract.status === undefined || ['active', 'pending', 'ended'].includes(String(item.contract.status))) &&
+      (item.contract.paymentMethod === undefined || ['unrecorded', 'deposit', 'full', 'installments'].includes(String(item.contract.paymentMethod)))
     )
     return typeof item.id === 'string' &&
       typeof item.title === 'string' &&

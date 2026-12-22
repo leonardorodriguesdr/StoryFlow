@@ -25,7 +25,7 @@ O login é obrigatório. Crie a conta ou entre com e-mail e senha antes de acess
 3. No Supabase Auth, configure as URLs do site e inclua origens de produção, desenvolvimento e Preview permitidas para confirmação de e-mail.
 4. Ao entrar pela primeira vez, uma cópia local antiga (se houver) é detectada e a usuária pode importá-la explicitamente ou começar com dados novos. Os contratos antigos são copiados para o bucket privado antes da limpeza local.
 
-O bucket privado `storyflow-contracts` limita arquivos a 50 MiB e permite PDF e imagens. Contratos e fotos de perfil são salvos sob pastas separadas por ID de usuário e protegidos pelas políticas de proprietário. A exclusão de um evento remove também seu contrato, quando possível.
+O bucket privado `storyflow-contracts` limita arquivos a 50 MiB e permite PDF e imagens. Contratos e fotos de perfil são salvos sob pastas separadas por ID de usuário e protegidos pelas políticas de proprietário. A aba Contratos lista os anexos dos eventos e permite editar nome, data de assinatura, status e forma de pagamento; esses metadados ficam no workspace privado da conta. A exclusão de um evento remove também seu contrato, quando possível.
 
 ## Notificações push
 
