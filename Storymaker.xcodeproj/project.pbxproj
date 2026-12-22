@@ -1,0 +1,368 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C00100000000000000000001 /* StorymakerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000001 /* StorymakerApp.swift */; };
+		C00100000000000000000002 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000002 /* Models.swift */; };
+		C00100000000000000000003 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000003 /* DesignSystem.swift */; };
+		C00100000000000000000004 /* SeedData.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000004 /* SeedData.swift */; };
+		C00100000000000000000005 /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000005 /* MainTabView.swift */; };
+		C00100000000000000000006 /* CalendarGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000006 /* CalendarGrid.swift */; };
+		C00100000000000000000007 /* AgendaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000007 /* AgendaView.swift */; };
+		C00100000000000000000008 /* PlansOverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000008 /* PlansOverviewView.swift */; };
+		C00100000000000000000009 /* PartnersOverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000009 /* PartnersOverviewView.swift */; };
+		C0010000000000000000000A /* NotificationExampleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0010000000000000000000A /* NotificationExampleView.swift */; };
+		C0010000000000000000000B /* DMSans.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B0010000000000000000000C /* DMSans.ttf */; };
+		C0010000000000000000000C /* OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = B0010000000000000000000D /* OFL.txt */; };
+		C0010000000000000000000D /* PlanForms.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0010000000000000000000F /* PlanForms.swift */; };
+		C0010000000000000000000E /* PartnerFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000010 /* PartnerFormView.swift */; };
+		C0010000000000000000000F /* EventFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000011 /* EventFormView.swift */; };
+		C00100000000000000000010 /* PartnerPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000012 /* PartnerPickerView.swift */; };
+		C00100000000000000000011 /* CameraPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000013 /* CameraPicker.swift */; };
+		C00100000000000000000012 /* ContractFileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000014 /* ContractFileStore.swift */; };
+		C00100000000000000000013 /* LocalNotificationScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000015 /* LocalNotificationScheduler.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B00100000000000000000001 /* StorymakerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorymakerApp.swift; sourceTree = "<group>"; };
+		B00100000000000000000002 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		B00100000000000000000003 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
+		B00100000000000000000004 /* SeedData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeedData.swift; sourceTree = "<group>"; };
+		B00100000000000000000005 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabView.swift; sourceTree = "<group>"; };
+		B00100000000000000000006 /* CalendarGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarGrid.swift; sourceTree = "<group>"; };
+		B00100000000000000000007 /* AgendaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgendaView.swift; sourceTree = "<group>"; };
+		B00100000000000000000008 /* PlansOverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlansOverviewView.swift; sourceTree = "<group>"; };
+		B00100000000000000000009 /* PartnersOverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartnersOverviewView.swift; sourceTree = "<group>"; };
+		B0010000000000000000000A /* NotificationExampleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationExampleView.swift; sourceTree = "<group>"; };
+		B0010000000000000000000B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B0010000000000000000000C /* DMSans.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = DMSans.ttf; sourceTree = "<group>"; };
+		B0010000000000000000000D /* OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL.txt; sourceTree = "<group>"; };
+		B0010000000000000000000E /* Storymaker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Storymaker.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B0010000000000000000000F /* PlanForms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanForms.swift; sourceTree = "<group>"; };
+		B00100000000000000000010 /* PartnerFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartnerFormView.swift; sourceTree = "<group>"; };
+		B00100000000000000000011 /* EventFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventFormView.swift; sourceTree = "<group>"; };
+		B00100000000000000000012 /* PartnerPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartnerPickerView.swift; sourceTree = "<group>"; };
+		B00100000000000000000013 /* CameraPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPicker.swift; sourceTree = "<group>"; };
+		B00100000000000000000014 /* ContractFileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContractFileStore.swift; sourceTree = "<group>"; };
+		B00100000000000000000015 /* LocalNotificationScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNotificationScheduler.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		E00100000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		D00100000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				D00100000000000000000002 /* Storymaker */,
+				D00100000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D00100000000000000000002 /* Storymaker */ = {
+			isa = PBXGroup;
+			children = (
+				D00100000000000000000004 /* App */,
+				D00100000000000000000005 /* Models */,
+				D00100000000000000000006 /* Design */,
+				D00100000000000000000007 /* Persistence */,
+				D00100000000000000000008 /* Features */,
+				D0010000000000000000000E /* Resources */,
+				D00100000000000000000011 /* Services */,
+			);
+			path = Storymaker;
+			sourceTree = "<group>";
+		};
+		D00100000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (B0010000000000000000000E /* Storymaker.app */);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D00100000000000000000004 /* App */ = {
+			isa = PBXGroup;
+			children = (B00100000000000000000001 /* StorymakerApp.swift */);
+			path = App;
+			sourceTree = "<group>";
+		};
+		D00100000000000000000005 /* Models */ = {
+			isa = PBXGroup;
+			children = (B00100000000000000000002 /* Models.swift */);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		D00100000000000000000006 /* Design */ = {
+			isa = PBXGroup;
+			children = (B00100000000000000000003 /* DesignSystem.swift */);
+			path = Design;
+			sourceTree = "<group>";
+		};
+		D00100000000000000000007 /* Persistence */ = {
+			isa = PBXGroup;
+			children = (B00100000000000000000004 /* SeedData.swift */);
+			path = Persistence;
+			sourceTree = "<group>";
+		};
+		D00100000000000000000008 /* Features */ = {
+			isa = PBXGroup;
+			children = (
+				B00100000000000000000005 /* MainTabView.swift */,
+				D0010000000000000000000A /* Agenda */,
+				D0010000000000000000000B /* Plans */,
+				D0010000000000000000000C /* Partners */,
+				D0010000000000000000000D /* Notifications */,
+				D00100000000000000000010 /* Events */,
+			);
+			path = Features;
+			sourceTree = "<group>";
+		};
+		D0010000000000000000000A /* Agenda */ = {
+			isa = PBXGroup;
+			children = (
+				B00100000000000000000006 /* CalendarGrid.swift */,
+				B00100000000000000000007 /* AgendaView.swift */,
+			);
+			path = Agenda;
+			sourceTree = "<group>";
+		};
+		D0010000000000000000000B /* Plans */ = {
+			isa = PBXGroup;
+			children = (
+				B00100000000000000000008 /* PlansOverviewView.swift */,
+				B0010000000000000000000F /* PlanForms.swift */,
+			);
+			path = Plans;
+			sourceTree = "<group>";
+		};
+		D0010000000000000000000C /* Partners */ = {
+			isa = PBXGroup;
+			children = (
+				B00100000000000000000009 /* PartnersOverviewView.swift */,
+				B00100000000000000000010 /* PartnerFormView.swift */,
+			);
+			path = Partners;
+			sourceTree = "<group>";
+		};
+		D0010000000000000000000D /* Notifications */ = {
+			isa = PBXGroup;
+			children = (B0010000000000000000000A /* NotificationExampleView.swift */);
+			path = Notifications;
+			sourceTree = "<group>";
+		};
+		D0010000000000000000000E /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				B0010000000000000000000B /* Info.plist */,
+				D0010000000000000000000F /* Fonts */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		D0010000000000000000000F /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				B0010000000000000000000C /* DMSans.ttf */,
+				B0010000000000000000000D /* OFL.txt */,
+			);
+			path = Fonts;
+			sourceTree = "<group>";
+		};
+		D00100000000000000000010 /* Events */ = {
+			isa = PBXGroup;
+			children = (
+				B00100000000000000000011 /* EventFormView.swift */,
+				B00100000000000000000012 /* PartnerPickerView.swift */,
+				B00100000000000000000013 /* CameraPicker.swift */,
+			);
+			path = Events;
+			sourceTree = "<group>";
+		};
+		D00100000000000000000011 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				B00100000000000000000014 /* ContractFileStore.swift */,
+				B00100000000000000000015 /* LocalNotificationScheduler.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		F00100000000000000000001 /* Storymaker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F00100000000000000000003 /* Build configuration list for PBXNativeTarget "Storymaker" */;
+			buildPhases = (
+				E00100000000000000000002 /* Sources */,
+				E00100000000000000000001 /* Frameworks */,
+				E00100000000000000000003 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = Storymaker;
+			productName = Storymaker;
+			productReference = B0010000000000000000000E /* Storymaker.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F00100000000000000000002 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					F00100000000000000000001 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = F00100000000000000000004 /* Build configuration list for PBXProject "Storymaker" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = pt_BR;
+			knownRegions = (
+				pt_BR,
+				Base,
+			);
+			mainGroup = D00100000000000000000001;
+			productRefGroup = D00100000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (F00100000000000000000001 /* Storymaker */);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		E00100000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C0010000000000000000000B /* DMSans.ttf in Resources */,
+				C0010000000000000000000C /* OFL.txt in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		E00100000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C00100000000000000000001 /* StorymakerApp.swift in Sources */,
+				C00100000000000000000002 /* Models.swift in Sources */,
+				C00100000000000000000003 /* DesignSystem.swift in Sources */,
+				C00100000000000000000004 /* SeedData.swift in Sources */,
+				C00100000000000000000005 /* MainTabView.swift in Sources */,
+				C00100000000000000000006 /* CalendarGrid.swift in Sources */,
+				C00100000000000000000007 /* AgendaView.swift in Sources */,
+				C00100000000000000000008 /* PlansOverviewView.swift in Sources */,
+				C00100000000000000000009 /* PartnersOverviewView.swift in Sources */,
+				C0010000000000000000000A /* NotificationExampleView.swift in Sources */,
+				C0010000000000000000000D /* PlanForms.swift in Sources */,
+				C0010000000000000000000E /* PartnerFormView.swift in Sources */,
+				C0010000000000000000000F /* EventFormView.swift in Sources */,
+				C00100000000000000000010 /* PartnerPickerView.swift in Sources */,
+				C00100000000000000000011 /* CameraPicker.swift in Sources */,
+				C00100000000000000000012 /* ContractFileStore.swift in Sources */,
+				C00100000000000000000013 /* LocalNotificationScheduler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		F10100000000000000000001 /* Debug project settings */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		F10100000000000000000002 /* Release project settings */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		F10100000000000000000003 /* Debug target settings */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Storymaker/Resources/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.storyflow.storymaker;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		F10100000000000000000004 /* Release target settings */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Storymaker/Resources/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.storyflow.storymaker;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		F00100000000000000000003 /* Build configuration list for PBXNativeTarget "Storymaker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10100000000000000000003 /* Debug target settings */,
+				F10100000000000000000004 /* Release target settings */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F00100000000000000000004 /* Build configuration list for PBXProject "Storymaker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10100000000000000000001 /* Debug project settings */,
+				F10100000000000000000002 /* Release project settings */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = F00100000000000000000002 /* Project object */;
+}

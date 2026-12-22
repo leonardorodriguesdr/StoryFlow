@@ -1,0 +1,1532 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import type { CSSProperties } from 'react'
+import {
+  formatCurrency,
+  initialsForName,
+  localDateKey,
+  PARTNER_CATEGORY_ID,
+  type AppData,
+  type Category,
+  type ContractFile,
+  type EventRecord,
+  type Partner,
+  type Plan,
+  type Reminder,
+} from './model'
+import {
+  deleteContractFile,
+  loadAppData,
+  readContractFile,
+  saveAppData,
+  saveContractFile,
+} from './storage'
+import './App.css'
+
+type Tab = 'agenda' | 'planos' | 'parceiros'
+type ModalState =
+  | { type: 'event' }
+  | { type: 'plan'; plan?: Plan }
+  | { type: 'category'; category?: Category }
+  | { type: 'partner'; partner?: Partner }
+  | { type: 'delete-event'; event: EventRecord }
+  | { type: 'delete-partner'; partner: Partner }
+  | { type: 'conditions' }
+  | { type: 'notifications' }
+  | null
+
+const reminderOptions: { value: Reminder; label: string }[] = [
+  { value: 'atEvent', label: 'No horário' },
+  { value: 'oneDayBefore', label: '1 dia antes' },
+  { value: 'oneWeekBefore', label: '1 semana antes' },
+]
+
+const weekDays = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
+const maxTimeout = 2_147_000_000
+
+function Icon({ name, size = 20 }: { name: string; size?: number }) {
+  const shared = {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+  }
+  const paths: Record<string, ReactNode> = {
+    calendar: <><rect x="3.5" y="5" width="17" height="16" rx="2.5" /><path d="M7.5 3v4M16.5 3v4M3.5 9.5h17" /><path d="M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01" /></>,
+    layers: <><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></>,
+    users: <><path d="M16 20v-1.5a4.5 4.5 0 0 0-4.5-4.5h-3A4.5 4.5 0 0 0 4 18.5V20" /><circle cx="10" cy="7.5" r="3.5" /><path d="M16 4.2a3.5 3.5 0 0 1 0 6.6M17 14h.5a4.5 4.5 0 0 1 4.5 4.5V20" /></>,
+    bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4" /></>,
+    plus: <><path d="M12 5v14M5 12h14" /></>,
+    left: <path d="m15 18-6-6 6-6" />,
+    right: <path d="m9 18 6-6-6-6" />,
+    clip: <><path d="m8 12.5 6.2-6.2a3 3 0 0 1 4.2 4.2l-8.5 8.4a5 5 0 0 1-7.1-7.1l8.5-8.5" /><path d="m7.5 16.5 8.5-8.5" /></>,
+    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+    pin: <><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></>,
+    edit: <><path d="m14 5 5 5M4 20l4.2-.8L19 8.4a2.1 2.1 0 0 0-3-3L5.2 16.2 4 20Z" /></>,
+    trash: <><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5" /></>,
+    close: <><path d="m6 6 12 12M18 6 6 18" /></>,
+    check: <path d="m5 12 4 4L19 6" />,
+    upload: <><path d="M12 16V4M7 9l5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></>,
+    file: <><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10Z" /><path d="M13 3v7h7M8 15h8M8 18h6" /></>,
+    spark: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" /><path d="m19 16 .9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16Z" /></>,
+    arrow: <><path d="M7 17 17 7M7 7h10v10" /></>,
+  }
+  return <svg {...shared}>{paths[name] ?? paths.spark}</svg>
+}
+
+function categoryStyle(category?: Category): CSSProperties {
+  if (!category) return {}
+  return {
+    '--category-dot': category.dotColorHex,
+    '--category-background': category.backgroundColorHex,
+    '--category-text': category.textColorHex,
+  } as CSSProperties
+}
+
+function formatDay(date: Date, options: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat('pt-BR', options).format(date)
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function formatTime(date: Date): string {
+  return `${new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(date)}`
+}
+
+function eventCategoryId(event: EventRecord, data: AppData): string | undefined {
+  return data.plans.find((plan) => plan.id === event.planId)?.categoryId ?? event.categoryId
+}
+
+function eventCategory(event: EventRecord, data: AppData): Category | undefined {
+  const categoryId = eventCategoryId(event, data)
+  return data.categories.find((category) => category.id === categoryId)
+}
+
+function isPartnerEvent(event: EventRecord, data: AppData): boolean {
+  return Boolean(event.partnerId) || eventCategoryId(event, data) === PARTNER_CATEGORY_ID
+}
+
+function reminderMessage(event: EventRecord, plan: Plan | undefined, reminder: Reminder): { title: string; body: string } {
+  const startsAt = new Date(event.startsAt)
+  const when = reminder === 'atEvent'
+    ? 'Hoje'
+    : reminder === 'oneDayBefore'
+      ? 'Amanhã'
+      : 'Em uma semana'
+  const contract = event.contract ? ' Contrato anexado.' : ''
+  return {
+    title: `${when} às ${formatTime(startsAt)} · ${event.title}`,
+    body: `${event.location || event.clientName} · ${plan?.name ?? 'Permuta de parceiro'}.${contract}`,
+  }
+}
+
+function scheduleAt(
+  target: number,
+  notify: () => void,
+  timers: number[],
+): void {
+  const remaining = target - Date.now()
+  if (remaining <= 0) return
+  const timer = window.setTimeout(() => {
+    if (target - Date.now() > 0) scheduleAt(target, notify, timers)
+    else notify()
+  }, Math.min(remaining, maxTimeout))
+  timers.push(timer)
+}
+
+function App() {
+  const [initialLoad] = useState(() => loadAppData())
+  const [data, setData] = useState<AppData>(initialLoad.data)
+  const [storageBlocked, setStorageBlocked] = useState(initialLoad.warning !== null)
+  const [storageMessage, setStorageMessage] = useState<string | null>(initialLoad.warning)
+  const dataRef = useRef(data)
+  const [activeTab, setActiveTab] = useState<Tab>('agenda')
+  const [modal, setModal] = useState<ModalState>(null)
+  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
+  const [selectedDay, setSelectedDay] = useState<string | null>(null)
+  const [toast, setToast] = useState('')
+  const [notificationPermission, setNotificationPermission] = useState(() =>
+    'Notification' in window ? Notification.permission : 'unsupported',
+  )
+  const toastTimer = useRef<number | null>(null)
+
+  const persistData = (next: AppData) => {
+    try {
+      saveAppData(next)
+      setStorageMessage(null)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Falha ao salvar no navegador.'
+      setStorageMessage(`Não foi possível salvar os dados neste navegador: ${message}`)
+    }
+  }
+
+  useEffect(() => {
+    const timers: number[] = []
+    if (notificationPermission !== 'granted') return
+
+    for (const event of data.events) {
+      const plan = data.plans.find((item) => item.id === event.planId)
+      for (const reminder of event.reminders) {
+        const offset = reminder === 'atEvent' ? 0 : reminder === 'oneDayBefore' ? 86_400_000 : 604_800_000
+        const message = reminderMessage(event, plan, reminder)
+        scheduleAt(new Date(event.startsAt).getTime() - offset, () => {
+          try {
+            new Notification(message.title, { body: message.body, icon: '/storyflow-icon-192.png' })
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : 'Erro desconhecido.'
+            setToast(`Não foi possível mostrar o aviso do navegador: ${detail}`)
+          }
+        }, timers)
+      }
+    }
+    return () => timers.forEach(window.clearTimeout)
+  }, [data.events, data.plans, notificationPermission])
+
+  useEffect(() => () => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
+  }, [])
+
+  const showToast = (message: string) => {
+    setToast(message)
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(''), 3600)
+  }
+
+  const updateData = (update: (current: AppData) => AppData) => {
+    const next = update(dataRef.current)
+    dataRef.current = next
+    setData(next)
+    if (!storageBlocked) persistData(next)
+  }
+
+  const useExampleData = () => {
+    setStorageBlocked(false)
+    persistData(dataRef.current)
+  }
+
+  const requestNotifications = async () => {
+    if (!('Notification' in window)) {
+      setNotificationPermission('unsupported')
+      showToast('Este navegador não oferece notificações.')
+      return
+    }
+    try {
+      const permission = await Notification.requestPermission()
+      setNotificationPermission(permission)
+      showToast(
+        permission === 'granted'
+          ? 'Avisos do navegador ativados.'
+          : 'Permissão de avisos não autorizada.',
+      )
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Erro desconhecido.'
+      showToast(`Não foi possível ativar os avisos: ${detail}`)
+    }
+  }
+
+  const handleSaveEvent = async (draft: Omit<EventRecord, 'id' | 'contract'>, file?: File) => {
+    if (draft.reminders.length > 0 && notificationPermission === 'default') {
+      await requestNotifications()
+    }
+    let contract: ContractFile | undefined
+    if (file) {
+      const id = await saveContractFile(file)
+      contract = { id, fileName: file.name, fileSize: file.size }
+    }
+
+    const event: EventRecord = {
+      ...draft,
+      categoryId: data.plans.find((plan) => plan.id === draft.planId)?.categoryId ?? draft.categoryId,
+      id: crypto.randomUUID(),
+      contract,
+    }
+    const goesToPartners = isPartnerEvent(event, data)
+    updateData((current) => ({ ...current, events: [...current.events, event] }))
+    setModal(null)
+    setSelectedDay(null)
+    setActiveTab(goesToPartners ? 'parceiros' : 'agenda')
+    showToast(goesToPartners ? 'Permuta salva em Parceiros.' : 'Evento salvo na agenda.')
+  }
+
+  const handleOpenContract = async (contract: ContractFile) => {
+    try {
+      const file = await readContractFile(contract.id)
+      const url = URL.createObjectURL(file)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = contract.fileName
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Erro desconhecido.'
+      showToast(`Não foi possível abrir o contrato: ${detail}`)
+    }
+  }
+
+  const handleRemoveContract = async (event: EventRecord) => {
+    if (!event.contract) return
+    try {
+      await deleteContractFile(event.contract.id)
+      updateData((current) => ({
+        ...current,
+        events: current.events.map((item) =>
+          item.id === event.id ? { ...item, contract: undefined } : item,
+        ),
+      }))
+      showToast('Contrato removido.')
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Erro desconhecido.'
+      showToast(`Não foi possível remover o contrato: ${detail}`)
+    }
+  }
+
+  const handleDeleteEvent = async (event: EventRecord) => {
+    try {
+      if (event.contract) await deleteContractFile(event.contract.id)
+      updateData((current) => ({
+        ...current,
+        events: current.events.filter((item) => item.id !== event.id),
+      }))
+      setModal(null)
+      showToast('Evento excluído.')
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Erro desconhecido.'
+      showToast(`Não foi possível excluir o evento: ${detail}`)
+    }
+  }
+
+  const handleDeletePartner = (partner: Partner) => {
+    updateData((current) => ({
+      ...current,
+      partners: current.partners.filter((item) => item.id !== partner.id),
+      events: current.events.map((event) =>
+        event.partnerId === partner.id ? { ...event, partnerId: '' } : event,
+      ),
+    }))
+    setModal(null)
+    showToast('Parceiro excluído. Os eventos vinculados foram mantidos.')
+  }
+
+  const handleSavePlan = (plan: Plan) => {
+    updateData((current) => ({
+      ...current,
+      plans: current.plans.some((item) => item.id === plan.id)
+        ? current.plans.map((item) => item.id === plan.id ? plan : item)
+        : [...current.plans, plan],
+    }))
+    setModal(null)
+    showToast('Plano salvo.')
+  }
+
+  const handleSaveCategory = (category: Category) => {
+    updateData((current) => ({
+      ...current,
+      categories: current.categories.some((item) => item.id === category.id)
+        ? current.categories.map((item) => item.id === category.id ? category : item)
+        : [...current.categories, { ...category, sortOrder: current.categories.length }],
+    }))
+    setModal(null)
+    showToast('Categoria salva.')
+  }
+
+  const handleSavePartner = (partner: Partner) => {
+    updateData((current) => ({
+      ...current,
+      partners: current.partners.some((item) => item.id === partner.id)
+        ? current.partners.map((item) => item.id === partner.id ? partner : item)
+        : [...current.partners, partner],
+    }))
+    setModal(null)
+    showToast('Parceiro salvo.')
+  }
+
+  const handleSaveConditions = (eventConditions: string) => {
+    updateData((current) => ({ ...current, eventConditions }))
+    setModal(null)
+    showToast('Condições atualizadas.')
+  }
+
+  const currentPage = activeTab === 'agenda'
+    ? 'Agenda'
+    : activeTab === 'planos'
+      ? 'Planos'
+      : 'Parceiros'
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setActiveTab('agenda') }}>
+          <span className="brand-mark"><img src="/storyflow-icon-192.png" alt="" /></span>
+          <span>StoryFlow</span>
+        </a>
+        <span className="topbar-caption">Seu trabalho, organizado com carinho.</span>
+        <button
+          className="icon-button notification-button"
+          type="button"
+          aria-label="Abrir avisos"
+          onClick={() => setModal({ type: 'notifications' })}
+        >
+          <Icon name="bell" />
+          <span className="notification-dot" />
+        </button>
+      </header>
+
+      {storageMessage && (
+        <div className={`storage-banner ${storageBlocked ? 'storage-banner-warning' : ''}`} role="alert">
+          <span>{storageMessage}</span>
+          {storageBlocked && (
+            <button type="button" onClick={useExampleData}>
+              Usar exemplos
+            </button>
+          )}
+        </div>
+      )}
+
+      <main className="page-content">
+        {activeTab === 'agenda' && (
+          <AgendaPage
+            data={data}
+            month={month}
+            selectedDay={selectedDay}
+            onMonthChange={setMonth}
+            onSelectDay={setSelectedDay}
+            onNewEvent={() => setModal({ type: 'event' })}
+            onOpenContract={handleOpenContract}
+            onRemoveContract={handleRemoveContract}
+            onDeleteEvent={(event) => setModal({ type: 'delete-event', event })}
+          />
+        )}
+        {activeTab === 'planos' && (
+          <PlansPage
+            data={data}
+            onNewPlan={() => setModal({ type: 'plan' })}
+            onEditPlan={(plan) => setModal({ type: 'plan', plan })}
+            onNewCategory={() => setModal({ type: 'category' })}
+            onEditCategory={(category) => setModal({ type: 'category', category })}
+            onEditConditions={() => setModal({ type: 'conditions' })}
+          />
+        )}
+        {activeTab === 'parceiros' && (
+          <PartnersPage
+            data={data}
+            onNewPartner={() => setModal({ type: 'partner' })}
+            onEditPartner={(partner) => setModal({ type: 'partner', partner })}
+            onDeletePartner={(partner) => setModal({ type: 'delete-partner', partner })}
+            onDeleteEvent={(event) => setModal({ type: 'delete-event', event })}
+          />
+        )}
+      </main>
+
+      <nav className="bottom-nav" aria-label="Navegação principal">
+        {([
+          ['agenda', 'Agenda', 'calendar'],
+          ['planos', 'Planos', 'layers'],
+          ['parceiros', 'Parceiros', 'users'],
+        ] as const).map(([tab, label, icon]) => (
+          <button
+            type="button"
+            className={`nav-item ${activeTab === tab ? 'nav-item-active' : ''}`}
+            key={tab}
+            aria-current={activeTab === tab ? 'page' : undefined}
+            onClick={() => { setActiveTab(tab); setSelectedDay(null) }}
+          >
+            <Icon name={icon} size={21} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {modal?.type === 'event' && (
+        <EventForm
+          data={data}
+          onClose={() => setModal(null)}
+          onSave={handleSaveEvent}
+        />
+      )}
+      {modal?.type === 'plan' && (
+        <PlanForm
+          categories={data.categories.filter((category) => category.id !== PARTNER_CATEGORY_ID)}
+          plan={modal.plan}
+          onClose={() => setModal(null)}
+          onSave={handleSavePlan}
+        />
+      )}
+      {modal?.type === 'category' && (
+        <CategoryForm
+          categories={data.categories}
+          category={modal.category}
+          onClose={() => setModal(null)}
+          onSave={handleSaveCategory}
+        />
+      )}
+      {modal?.type === 'partner' && (
+        <PartnerForm
+          partner={modal.partner}
+          onClose={() => setModal(null)}
+          onSave={handleSavePartner}
+        />
+      )}
+      {modal?.type === 'conditions' && (
+        <ConditionsForm
+          initialValue={data.eventConditions}
+          onClose={() => setModal(null)}
+          onSave={handleSaveConditions}
+        />
+      )}
+      {modal?.type === 'notifications' && (
+        <NotificationsPanel
+          events={data.events}
+          plans={data.plans}
+          permission={notificationPermission}
+          onRequestPermission={requestNotifications}
+          onClose={() => setModal(null)}
+        />
+      )}
+      {modal?.type === 'delete-event' && (
+        <ConfirmActionDialog
+          title="Excluir evento?"
+          description={`“${modal.event.title}” será removido${modal.event.contract ? ', incluindo o arquivo de contrato armazenado neste navegador' : ''}.`}
+          confirmLabel="Excluir evento"
+          onClose={() => setModal(null)}
+          onConfirm={() => { void handleDeleteEvent(modal.event) }}
+        />
+      )}
+      {modal?.type === 'delete-partner' && (
+        <ConfirmActionDialog
+          title="Excluir parceiro?"
+          description={`${modal.partner.name} será removido da lista. Os eventos vinculados serão mantidos, mas ficarão sem parceiro associado.`}
+          confirmLabel="Excluir parceiro"
+          onClose={() => setModal(null)}
+          onConfirm={() => handleDeletePartner(modal.partner)}
+        />
+      )}
+
+      <div className="sr-only" aria-live="polite">{currentPage}</div>
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </div>
+  )
+}
+
+function PageHeader({
+  eyebrow,
+  title,
+  children,
+}: {
+  eyebrow: string
+  title: string
+  children?: ReactNode
+}) {
+  return (
+    <div className="page-heading">
+      <div>
+        <p className="eyebrow">{eyebrow}</p>
+        <h1>{title}</h1>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function AgendaPage({
+  data,
+  month,
+  selectedDay,
+  onMonthChange,
+  onSelectDay,
+  onNewEvent,
+  onOpenContract,
+  onRemoveContract,
+  onDeleteEvent,
+}: {
+  data: AppData
+  month: Date
+  selectedDay: string | null
+  onMonthChange: (date: Date) => void
+  onSelectDay: (day: string | null) => void
+  onNewEvent: () => void
+  onOpenContract: (contract: ContractFile) => void
+  onRemoveContract: (event: EventRecord) => void
+  onDeleteEvent: (event: EventRecord) => void
+}) {
+  const [today, setToday] = useState(() => {
+    const date = new Date()
+    return {
+      key: localDateKey(date),
+      startTime: new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(),
+    }
+  })
+  useEffect(() => {
+    const now = new Date()
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    const timer = window.setTimeout(() => {
+      const nextDay = new Date()
+      setToday({
+        key: localDateKey(nextDay),
+        startTime: new Date(nextDay.getFullYear(), nextDay.getMonth(), nextDay.getDate()).getTime(),
+      })
+    }, midnight.getTime() - now.getTime())
+    return () => window.clearTimeout(timer)
+  }, [today.key])
+  const upcoming = useMemo(() => {
+    return data.events
+      .filter((event) => !isPartnerEvent(event, data) && (selectedDay
+        ? localDateKey(new Date(event.startsAt)) === selectedDay
+        : new Date(event.startsAt).getTime() >= today.startTime))
+      .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+  }, [data, selectedDay, today.startTime])
+  const selectedDayHasPartnerEvent = selectedDay !== null && data.events.some((event) =>
+    isPartnerEvent(event, data) && localDateKey(new Date(event.startsAt)) === selectedDay,
+  )
+
+  const monthTitle = formatDay(month, { month: 'long', year: 'numeric' })
+  const shiftMonth = (amount: number) => onMonthChange(new Date(month.getFullYear(), month.getMonth() + amount, 1))
+  const firstDay = new Date(month.getFullYear(), month.getMonth(), 1)
+  const gridStart = new Date(month.getFullYear(), month.getMonth(), 1 - firstDay.getDay())
+  const days = Array.from({ length: 42 }, (_, index) =>
+    new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + index),
+  )
+
+  return (
+    <>
+      <PageHeader eyebrow="Seu trabalho em um só lugar" title="Agenda">
+        <button className="button button-primary" type="button" onClick={onNewEvent}>
+          <Icon name="plus" size={18} />
+          <span>Novo evento</span>
+        </button>
+      </PageHeader>
+
+      <div className="agenda-layout">
+        <section className="surface calendar-card" aria-label="Calendário mensal">
+          <div className="calendar-heading">
+            <div>
+              <p className="section-kicker">Calendário</p>
+              <h2>{monthTitle.charAt(0).toLocaleUpperCase('pt-BR') + monthTitle.slice(1)}</h2>
+            </div>
+            <div className="month-actions">
+              <button className="icon-button" type="button" aria-label="Mês anterior" onClick={() => shiftMonth(-1)}>
+                <Icon name="left" size={18} />
+              </button>
+              <button className="icon-button" type="button" aria-label="Próximo mês" onClick={() => shiftMonth(1)}>
+                <Icon name="right" size={18} />
+              </button>
+            </div>
+          </div>
+          <div className="calendar-grid calendar-weekdays" aria-hidden="true">
+            {weekDays.map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}
+          </div>
+          <div className="calendar-grid">
+            {days.map((day) => {
+              const dayKey = localDateKey(day)
+              const dayEvents = data.events.filter((event) => localDateKey(new Date(event.startsAt)) === dayKey)
+              const categoryIds = [...new Set(dayEvents.map((event) =>
+                eventCategoryId(event, data),
+              ).filter((id): id is string => Boolean(id)))]
+              const isToday = dayKey === today.key
+              const isOutsideMonth = day.getMonth() !== month.getMonth()
+              return (
+                <button
+                  type="button"
+                  key={dayKey}
+                  className={[
+                    'calendar-day',
+                    isToday ? 'calendar-day-today' : '',
+                    selectedDay === dayKey ? 'calendar-day-selected' : '',
+                    isOutsideMonth ? 'calendar-day-outside' : '',
+                  ].filter(Boolean).join(' ')}
+                  aria-label={`${formatDay(day, { weekday: 'long', day: 'numeric', month: 'long' })}${isToday ? ', hoje' : ''}${dayEvents.length ? `, ${dayEvents.length} evento(s)` : ''}`}
+                  aria-pressed={selectedDay === dayKey}
+                  onClick={() => onSelectDay(selectedDay === dayKey ? null : dayKey)}
+                >
+                  <span>{day.getDate()}</span>
+                  <span className="day-dots" aria-hidden="true">
+                    {categoryIds.slice(0, 3).map((id) => {
+                      const category = data.categories.find((item) => item.id === id)
+                      return <i key={id} style={{ backgroundColor: category?.dotColorHex ?? '#C9402B' }} />
+                    })}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="category-legend" aria-label="Categorias dos eventos">
+            {data.categories.map((category) => (
+              <span className="legend-item" key={category.id}>
+                <i style={{ backgroundColor: category.dotColorHex }} />
+                {category.name}
+              </span>
+            ))}
+          </div>
+        </section>
+
+        <section className="upcoming-section">
+          <div className="section-heading">
+            <div>
+              <p className="section-kicker">Sua programação</p>
+              <h2>{selectedDay ? formatDay(new Date(`${selectedDay}T12:00:00`), { day: 'numeric', month: 'long' }) : 'Próximos eventos'}</h2>
+            </div>
+            {selectedDay && (
+              <button className="text-button" type="button" onClick={() => onSelectDay(null)}>
+                Ver todos
+              </button>
+            )}
+          </div>
+          {upcoming.length > 0 ? (
+            <div className="event-list">
+              {upcoming.map((event) => (
+                <EventCard
+                  event={event}
+                  plan={data.plans.find((plan) => plan.id === event.planId)}
+                  category={eventCategory(event, data)}
+                  todayKey={today.key}
+                  onOpenContract={onOpenContract}
+                  onRemoveContract={onRemoveContract}
+                  onDeleteEvent={onDeleteEvent}
+                  key={event.id}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="empty-state surface">
+              <span className="empty-icon"><Icon name="calendar" size={24} /></span>
+              <h3>{selectedDayHasPartnerEvent ? 'Permuta agendada' : selectedDay ? 'Nenhum evento neste dia' : 'Sua agenda está livre'}</h3>
+              <p>{selectedDayHasPartnerEvent ? 'Este agendamento está na aba Parceiros, separado dos serviços pagos.' : selectedDay ? 'Escolha outro dia ou veja todos os próximos eventos.' : 'Adicione um evento para começar a organizar suas coberturas.'}</p>
+              {!selectedDay && (
+                <button className="button button-outline" type="button" onClick={onNewEvent}>
+                  <Icon name="plus" size={17} />
+                  Novo evento
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  )
+}
+
+function EventCard({
+  event,
+  plan,
+  category,
+  todayKey,
+  onOpenContract,
+  onRemoveContract,
+  onDeleteEvent,
+}: {
+  event: EventRecord
+  plan?: Plan
+  category?: Category
+  todayKey: string
+  onOpenContract: (contract: ContractFile) => void
+  onRemoveContract: (event: EventRecord) => void
+  onDeleteEvent: (event: EventRecord) => void
+}) {
+  const date = new Date(event.startsAt)
+  const sameDay = localDateKey(date) === todayKey
+  const contract = event.contract
+  return (
+    <article className="surface event-card">
+      <div className="event-date">
+        <span className="event-date-day">{formatDay(date, { day: '2-digit' })}</span>
+        <span>{sameDay ? 'HOJE' : formatDay(date, { weekday: 'short' }).replace('.', '').toLocaleUpperCase('pt-BR')}</span>
+      </div>
+      <div className="event-details">
+        <div className="event-title-line">
+          <h3>{event.title}</h3>
+          <span className="plan-badge" style={categoryStyle(category)}>
+            {plan?.name ?? (event.planId ? 'Plano removido' : 'Permuta')}
+          </span>
+        </div>
+        <p className="event-meta"><Icon name="clock" size={15} />{formatTime(date)}</p>
+        {event.location && <p className="event-meta"><Icon name="pin" size={15} />{event.location}</p>}
+        <p className={`contract-status ${event.contract ? 'contract-status-attached' : ''}`}>
+          <Icon name="clip" size={15} />
+          {contract ? (
+              <button type="button" onClick={() => onOpenContract(contract)} title={contract.fileName}>
+                Contrato · {contract.fileName}
+            </button>
+          ) : 'Sem contrato'}
+        </p>
+      </div>
+      <div className="event-card-actions">
+        {contract && (
+          <button
+            className="icon-button remove-contract-button"
+            type="button"
+            aria-label={`Remover contrato ${contract.fileName}`}
+            onClick={() => onRemoveContract(event)}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        )}
+        <button
+          className="icon-button event-delete-button"
+          type="button"
+          aria-label={`Excluir evento ${event.title}`}
+          onClick={() => onDeleteEvent(event)}
+        >
+          <Icon name="trash" size={17} />
+        </button>
+      </div>
+    </article>
+  )
+}
+
+function PlansPage({
+  data,
+  onNewPlan,
+  onEditPlan,
+  onNewCategory,
+  onEditCategory,
+  onEditConditions,
+}: {
+  data: AppData
+  onNewPlan: () => void
+  onEditPlan: (plan: Plan) => void
+  onNewCategory: () => void
+  onEditCategory: (category: Category) => void
+  onEditConditions: () => void
+}) {
+  const [filter, setFilter] = useState('all')
+  const categories = [...data.categories].sort((a, b) => a.sortOrder - b.sortOrder)
+  const plans = data.plans
+    .filter((plan) => filter === 'all' || plan.categoryId === filter)
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+
+  return (
+    <>
+      <PageHeader eyebrow="O que você oferece" title="Planos">
+        <button className="button button-primary" type="button" onClick={onNewPlan}>
+          <Icon name="plus" size={18} />
+          <span>Novo plano</span>
+        </button>
+      </PageHeader>
+      <div className="filter-row" aria-label="Filtrar por categoria">
+        <button className={`filter-chip ${filter === 'all' ? 'filter-chip-active' : ''}`} type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>Todas</button>
+        {categories.map((category) => (
+          <span className={`filter-chip-group ${filter === category.id ? 'filter-chip-group-active' : ''}`} key={category.id} style={filter === category.id ? categoryStyle(category) : undefined}>
+            <button
+              className={`filter-chip ${filter === category.id ? 'filter-chip-active' : ''}`}
+              type="button"
+              aria-pressed={filter === category.id}
+              onClick={() => setFilter(category.id)}
+            >
+              {category.name}
+            </button>
+            <button className="filter-edit" type="button" aria-label={`Editar categoria ${category.name}`} onClick={() => onEditCategory(category)}>
+              <Icon name="edit" size={12} />
+            </button>
+          </span>
+        ))}
+        <button className="filter-chip filter-chip-add" type="button" onClick={onNewCategory}>
+          <Icon name="plus" size={15} /> Categoria
+        </button>
+      </div>
+      {plans.length > 0 ? (
+        <div className="plan-grid">
+          {plans.map((plan) => {
+            const category = categories.find((item) => item.id === plan.categoryId)
+            return (
+              <article className="surface plan-card" key={plan.id}>
+                <div className="plan-card-heading">
+                  <div>
+                    <h2>{plan.name}</h2>
+                    <p>{plan.subtitle}</p>
+                  </div>
+                  <strong>{formatCurrency(plan.priceInCents)}{plan.billingPeriod === 'Mensal' && plan.priceInCents !== null ? <small>/mês</small> : null}</strong>
+                </div>
+                {category && <span className="plan-badge category-badge" style={categoryStyle(category)}>{category.name}</span>}
+                <ul className="included-list">
+                  {plan.includedItems.map((item, index) => (
+                    <li key={`${plan.id}-${index}`}><Icon name="check" size={16} />{item}</li>
+                  ))}
+                </ul>
+                <button className="button button-soft edit-plan-button" type="button" onClick={() => onEditPlan(plan)}>
+                  <Icon name="edit" size={16} />Editar
+                </button>
+              </article>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="empty-state surface"><h3>Sem planos nesta categoria</h3><p>Crie um plano para começar.</p><button className="button button-outline" type="button" onClick={onNewPlan}>Novo plano</button></div>
+      )}
+      <section className="conditions-card">
+        <div className="conditions-icon"><Icon name="file" size={21} /></div>
+        <div className="conditions-content">
+          <p className="section-kicker">Para cada evento</p>
+          <h2>Condições dos eventos</h2>
+          <p>{data.eventConditions}</p>
+        </div>
+        <button className="icon-button conditions-edit" type="button" aria-label="Editar condições dos eventos" onClick={onEditConditions}><Icon name="edit" size={17} /></button>
+      </section>
+      <p className="plans-hint"><Icon name="spark" size={16} />Ao criar um evento, você escolhe a categoria e o plano: o valor e o que está incluso ficam sempre à mão.</p>
+    </>
+  )
+}
+
+function PartnersPage({
+  data,
+  onNewPartner,
+  onEditPartner,
+  onDeletePartner,
+  onDeleteEvent,
+}: {
+  data: AppData
+  onNewPartner: () => void
+  onEditPartner: (partner: Partner) => void
+  onDeletePartner: (partner: Partner) => void
+  onDeleteEvent: (event: EventRecord) => void
+}) {
+  const partners = [...data.partners].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+  const scheduledEvents = data.events.filter((event) => isPartnerEvent(event, data))
+  const unlinkedEvents = scheduledEvents.filter((event) =>
+    !partners.some((partner) => partner.id === event.partnerId),
+  ).sort((first, second) => first.startsAt.localeCompare(second.startsAt))
+  return (
+    <>
+      <PageHeader eyebrow="Trocas de serviço" title="Parceiros">
+        <button className="button button-primary" type="button" onClick={onNewPartner}>
+          <Icon name="plus" size={18} />
+          <span>Parceiro</span>
+        </button>
+      </PageHeader>
+      <div className="partners-intro">
+        <div className="partners-intro-icon"><Icon name="users" size={22} /></div>
+        <p>Registre a troca combinada e veja aqui os eventos agendados para cada parceria. Permutas sem parceiro vinculado aparecem em uma seção separada abaixo.</p>
+      </div>
+      {partners.length ? (
+        <div className="partner-list">
+          {partners.map((partner) => {
+            const partnerEvents = scheduledEvents
+              .filter((event) => event.partnerId === partner.id)
+              .sort((first, second) => first.startsAt.localeCompare(second.startsAt))
+            return (
+              <article className="surface partner-card" key={partner.id}>
+                <div className="partner-avatar">{initialsForName(partner.name)}</div>
+                <div className="partner-info">
+                  <div className="partner-heading"><h2>{partner.name}</h2><span>{partner.segment}</span></div>
+                  <div className="partner-exchange">
+                    <span>Troca de serviço</span>
+                    <p>{partner.serviceExchange || 'Troca ainda não informada. Edite para completar o cadastro.'}</p>
+                  </div>
+                  <div className="partner-schedule">
+                    <div className="partner-schedule-heading">
+                      <h3>Permutas agendadas</h3>
+                      <span>{partnerEvents.length}</span>
+                    </div>
+                    {partnerEvents.length ? (
+                      <ul className="partner-schedule-list">
+                        {partnerEvents.map((event) => {
+                          return <PartnerScheduleItem event={event} data={data} onDelete={onDeleteEvent} key={event.id} />
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="partner-no-events">Ainda sem eventos agendados. Ao escolher esta parceria em um evento, ele aparece aqui.</p>
+                    )}
+                  </div>
+                </div>
+                <div className="partner-actions">
+                  <button className="icon-button partner-edit" type="button" aria-label={`Editar ${partner.name}`} onClick={() => onEditPartner(partner)}><Icon name="edit" size={17} /></button>
+                  <button className="icon-button partner-delete" type="button" aria-label={`Excluir parceiro ${partner.name}`} onClick={() => onDeletePartner(partner)}><Icon name="trash" size={17} /></button>
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="empty-state surface partner-empty">
+          <span className="empty-icon"><Icon name="users" size={24} /></span>
+          <h3>Seus parceiros aparecem aqui</h3>
+          <p>Cadastre a troca de serviço combinada. Quando um parceiro for escolhido em um evento, o agendamento será listado aqui, separado dos eventos sem parceiro.</p>
+          <button className="button button-outline" type="button" onClick={onNewPartner}><Icon name="plus" size={17} />Adicionar parceiro</button>
+        </div>
+      )}
+      {unlinkedEvents.length > 0 && (
+        <section className="surface unlinked-partner-events">
+          <div className="partner-schedule-heading">
+            <h2>Permutas sem parceiro vinculado</h2>
+            <span>{unlinkedEvents.length}</span>
+          </div>
+          <p>Estes eventos usam a categoria Parceiros. Selecione um parceiro no cadastro para agrupá-los no cartão correspondente.</p>
+          <ul className="partner-schedule-list">
+            {unlinkedEvents.map((event) => <PartnerScheduleItem event={event} data={data} onDelete={onDeleteEvent} key={event.id} />)}
+          </ul>
+        </section>
+      )}
+    </>
+  )
+}
+
+function PartnerScheduleItem({ event, data, onDelete }: { event: EventRecord; data: AppData; onDelete: (event: EventRecord) => void }) {
+  const startsAt = new Date(event.startsAt)
+  const category = eventCategory(event, data)
+  return (
+    <li>
+      <span className="partner-event-date">
+        <strong>{formatDay(startsAt, { day: '2-digit', month: 'short' }).replace('.', '')}</strong>
+        {formatTime(startsAt)}
+      </span>
+      <span className="partner-event-details">
+        <strong>{event.title}</strong>
+        <small>{event.location || event.clientName}</small>
+      </span>
+      {category && <span className="plan-badge" style={categoryStyle(category)}>{category.name}</span>}
+      <button className="icon-button partner-event-delete" type="button" aria-label={`Excluir evento ${event.title}`} onClick={() => onDelete(event)}><Icon name="trash" size={16} /></button>
+    </li>
+  )
+}
+
+function DialogShell({
+  title,
+  eyebrow,
+  onClose,
+  children,
+  wide = false,
+}: {
+  title: string
+  eyebrow?: string
+  onClose: () => void
+  children: ReactNode
+  wide?: boolean
+}) {
+  useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleEscape)
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [onClose])
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <section className={`dialog ${wide ? 'dialog-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <header className="dialog-header">
+          <div>
+            {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+            <h2 id="dialog-title">{title}</h2>
+          </div>
+          <button className="icon-button" type="button" aria-label="Fechar" onClick={onClose}><Icon name="close" /></button>
+        </header>
+        {children}
+      </section>
+    </div>
+  )
+}
+
+function ConfirmActionDialog({
+  title,
+  description,
+  confirmLabel,
+  onClose,
+  onConfirm,
+}: {
+  title: string
+  description: string
+  confirmLabel: string
+  onClose: () => void
+  onConfirm: () => void | Promise<void>
+}) {
+  const [working, setWorking] = useState(false)
+  const confirm = async () => {
+    setWorking(true)
+    try {
+      await onConfirm()
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return (
+    <DialogShell title={title} eyebrow="Esta ação não pode ser desfeita" onClose={onClose}>
+      <div className="confirmation-body">
+        <p>{description}</p>
+        <div className="form-actions">
+          <button className="button button-quiet" type="button" onClick={onClose} disabled={working}>Cancelar</button>
+          <button className="button button-danger" type="button" onClick={() => { void confirm() }} disabled={working}>{confirmLabel}</button>
+        </div>
+      </div>
+    </DialogShell>
+  )
+}
+
+function FormActions({ onCancel, label = 'Salvar' }: { onCancel: () => void; label?: string }) {
+  return (
+    <div className="form-actions">
+      <button className="button button-quiet" type="button" onClick={onCancel}>Cancelar</button>
+      <button className="button button-primary" type="submit">{label}</button>
+    </div>
+  )
+}
+
+function EventForm({
+  data,
+  onClose,
+  onSave,
+}: {
+  data: AppData
+  onClose: () => void
+  onSave: (draft: Omit<EventRecord, 'id' | 'contract'>, file?: File) => Promise<void>
+}) {
+  const [title, setTitle] = useState('')
+  const [clientName, setClientName] = useState('')
+  const [partnerId, setPartnerId] = useState('')
+  const [showPartners, setShowPartners] = useState(false)
+  const [date, setDate] = useState(() => localDateKey(new Date()))
+  const [startTime, setStartTime] = useState('15:00')
+  const [endTime, setEndTime] = useState('19:00')
+  const [location, setLocation] = useState('')
+  const [categoryId, setCategoryId] = useState(data.categories[0]?.id ?? '')
+  const [planId, setPlanId] = useState(data.plans.find((item) => item.categoryId === data.categories[0]?.id)?.id ?? '')
+  const [file, setFile] = useState<File | undefined>()
+  const [reminders, setReminders] = useState<Reminder[]>(['atEvent', 'oneDayBefore'])
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const categoryPlans = data.plans.filter((plan) => plan.categoryId === categoryId)
+  const selectedPlan = categoryPlans.find((plan) => plan.id === planId)
+  const isPartnerCategory = categoryId === PARTNER_CATEGORY_ID
+  const selectedPartner = data.partners.find((partner) => partner.id === partnerId)
+
+  const selectCategory = (id: string) => {
+    setCategoryId(id)
+    setPlanId(data.plans.find((plan) => plan.categoryId === id)?.id ?? '')
+    if (id !== PARTNER_CATEGORY_ID) setPartnerId('')
+  }
+
+  const toggleReminder = (reminder: Reminder) =>
+    setReminders((current) => current.includes(reminder)
+      ? current.filter((item) => item !== reminder)
+      : [...current, reminder])
+
+  const chooseFile = (candidate?: File) => {
+    if (!candidate) return
+    const isPdf = candidate.type === 'application/pdf' || candidate.name.toLocaleLowerCase('pt-BR').endsWith('.pdf')
+    if (!isPdf && !candidate.type.startsWith('image/')) {
+      setError('Escolha um arquivo PDF ou uma imagem.')
+      return
+    }
+    setError('')
+    setFile(candidate)
+  }
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    if (!title.trim() || !clientName.trim() || (!selectedPlan && !isPartnerCategory) || !date || !startTime || !endTime) {
+      setError('Preencha o título, cliente, data, horários e plano contratado.')
+      return
+    }
+    const startsAt = new Date(`${date}T${startTime}:00`)
+    const endsAt = new Date(`${date}T${endTime}:00`)
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
+      setError('O horário de término precisa ser depois do início.')
+      return
+    }
+    setSaving(true)
+    try {
+      await onSave({
+        title: title.trim(),
+        clientName: clientName.trim(),
+        partnerId,
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
+        location: location.trim(),
+        reminders,
+        planId: selectedPlan?.id ?? '',
+        categoryId,
+      }, file)
+    } catch (saveError) {
+      const detail = saveError instanceof Error ? saveError.message : 'Erro desconhecido.'
+      setError(`Não foi possível salvar o evento: ${detail}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <DialogShell title="Novo evento" eyebrow="Organize sua próxima cobertura" onClose={onClose} wide>
+      <form className="form-body event-form" onSubmit={submit}>
+        <div className="form-grid">
+          <label className="field field-full">
+            <span>Título do evento</span>
+            <input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Ex.: Aniversário da Júlia" required />
+          </label>
+          <label className="field field-full">
+            <span>Cliente</span>
+            <input value={clientName} onChange={(event) => { setClientName(event.target.value); if (partnerId && data.partners.find((partner) => partner.id === partnerId)?.name !== event.target.value) setPartnerId('') }} placeholder="Nome do cliente" required />
+          </label>
+          {data.partners.length > 0 && (
+            <div className="field field-full">
+              <button className="text-button partner-picker-toggle" type="button" onClick={() => setShowPartners((visible) => !visible)}>
+                <Icon name="users" size={16} />{showPartners ? 'Ocultar parceiros' : 'Escolher entre os parceiros'}
+              </button>
+              {showPartners && (
+                <select
+                  aria-label="Escolher parceiro"
+                  value={partnerId}
+                  onChange={(event) => {
+                    const partner = data.partners.find((item) => item.id === event.target.value)
+                    setPartnerId(partner?.id ?? '')
+                    if (partner) {
+                      setClientName(partner.name)
+                      setCategoryId(PARTNER_CATEGORY_ID)
+                      setPlanId('')
+                    }
+                  }}
+                >
+                  <option value="">Selecione um parceiro</option>
+                  {data.partners.map((partner) => <option value={partner.id} key={partner.id}>{partner.name} · {partner.segment}</option>)}
+                </select>
+              )}
+            </div>
+          )}
+          <label className="field field-full">
+            <span>Data</span>
+            <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+          </label>
+          <label className="field">
+            <span>Horário de início</span>
+            <input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} required />
+          </label>
+          <label className="field">
+            <span>Horário de término</span>
+            <input type="time" value={endTime} onChange={(event) => setEndTime(event.target.value)} required />
+          </label>
+          <label className="field field-full">
+            <span>Local</span>
+            <input value={location} onChange={(event) => setLocation(event.target.value)} placeholder="Ex.: Salão Vila Nova" />
+          </label>
+        </div>
+
+        <div className="form-section">
+          <div className="form-section-heading">
+            <div><h3>Categoria</h3><p>Escolha a categoria deste evento.</p></div>
+          </div>
+          <div className="category-select-grid">
+            {data.categories.map((category) => (
+              <button
+                className={`category-select-chip ${categoryId === category.id ? 'category-select-chip-active' : ''}`}
+                style={categoryStyle(category)}
+                type="button"
+                aria-pressed={categoryId === category.id}
+                key={category.id}
+                onClick={() => selectCategory(category.id)}
+              >
+                <i />{category.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {isPartnerCategory ? (
+          <div className="partner-event-note">
+            <span><Icon name="users" size={19} /></span>
+            <div>
+              <strong>Evento de permuta</strong>
+              <p>
+                Sem plano pago. {selectedPartner
+                  ? `Troca combinada: ${selectedPartner.serviceExchange}`
+                  : 'Se quiser, escolha um parceiro acima para vincular este agendamento.'}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <>
+            <label className="field">
+              <span>Plano contratado</span>
+              <select value={planId} onChange={(event) => setPlanId(event.target.value)} required disabled={categoryPlans.length === 0}>
+                {categoryPlans.length === 0 && <option value="">Nenhum plano cadastrado para esta categoria</option>}
+                {categoryPlans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} · {formatCurrency(plan.priceInCents)}</option>)}
+              </select>
+            </label>
+            {selectedPlan && (
+              <div className="selected-plan-card">
+                <div className="selected-plan-heading"><strong>{selectedPlan.name}</strong><strong>{formatCurrency(selectedPlan.priceInCents)}{selectedPlan.billingPeriod === 'Mensal' ? '/mês' : ''}</strong></div>
+                <p>{selectedPlan.subtitle}</p>
+                <ul>{selectedPlan.includedItems.map((item, index) => <li key={`${selectedPlan.id}-${index}`}><Icon name="check" size={15} />{item}</li>)}</ul>
+              </div>
+            )}
+          </>
+        )}
+
+        <div className="form-section">
+          <div className="form-section-heading"><div><h3>Contrato</h3><p>PDF ou foto armazenados neste navegador.</p></div></div>
+          {file ? (
+            <div className="attached-file">
+              <span className="file-icon"><Icon name="file" size={19} /></span>
+              <span className="attached-file-info"><strong>{file.name}</strong><small>{formatBytes(file.size)}</small></span>
+              <button className="icon-button" type="button" aria-label="Remover anexo" onClick={() => setFile(undefined)}><Icon name="close" size={17} /></button>
+            </div>
+          ) : (
+            <div className="file-actions">
+              <label className="button button-upload">
+                <Icon name="upload" size={17} />Anexar contrato
+                <input className="visually-hidden-input" type="file" accept="application/pdf,image/*" onChange={(event) => chooseFile(event.target.files?.[0])} />
+              </label>
+              <label className="text-button camera-upload">
+                Usar câmera
+                <input className="visually-hidden-input" type="file" accept="image/*" capture="environment" onChange={(event) => chooseFile(event.target.files?.[0])} />
+              </label>
+            </div>
+          )}
+        </div>
+
+        <fieldset className="reminder-fieldset">
+          <legend>Avisar no navegador</legend>
+          <p>Receba avisos no horário escolhido. O navegador precisa permanecer aberto.</p>
+          <div className="reminder-chips">
+            {reminderOptions.map((option) => (
+              <button
+                className={`reminder-chip ${reminders.includes(option.value) ? 'reminder-chip-active' : ''}`}
+                type="button"
+                aria-pressed={reminders.includes(option.value)}
+                key={option.value}
+                onClick={() => toggleReminder(option.value)}
+              >
+                {reminders.includes(option.value) && <Icon name="check" size={14} />}
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="form-actions">
+          <button className="button button-quiet" type="button" onClick={onClose}>Cancelar</button>
+          <button className="button button-primary" type="submit" disabled={saving || (!selectedPlan && !isPartnerCategory)}>
+            {saving ? 'Salvando…' : 'Salvar evento'}
+          </button>
+        </div>
+      </form>
+    </DialogShell>
+  )
+}
+
+function PlanForm({
+  categories,
+  plan,
+  onClose,
+  onSave,
+}: {
+  categories: Category[]
+  plan?: Plan
+  onClose: () => void
+  onSave: (plan: Plan) => void
+}) {
+  const [name, setName] = useState(plan?.name ?? '')
+  const [categoryId, setCategoryId] = useState(plan?.categoryId ?? categories[0]?.id ?? '')
+  const [price, setPrice] = useState(plan?.priceInCents === null ? '' : plan ? (plan.priceInCents / 100).toFixed(2).replace('.', ',') : '')
+  const [billingPeriod, setBillingPeriod] = useState(plan?.billingPeriod ?? 'Única')
+  const [subtitle, setSubtitle] = useState(plan?.subtitle ?? '')
+  const [items, setItems] = useState(plan?.includedItems.join('\n') ?? '')
+  const [error, setError] = useState('')
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const normalizedPrice = price.trim().includes(',')
+      ? price.trim().replace(/\./g, '').replace(',', '.')
+      : price.trim()
+    const numericPrice = normalizedPrice === '' ? null : Number(normalizedPrice)
+    if (!name.trim() || !categoryId || !Number.isFinite(numericPrice) && numericPrice !== null || numericPrice !== null && numericPrice < 0) {
+      setError('Informe nome, categoria e um preço válido.')
+      return
+    }
+    onSave({
+      id: plan?.id ?? crypto.randomUUID(),
+      categoryId,
+      name: name.trim(),
+      priceInCents: numericPrice === null ? null : Math.round(numericPrice * 100),
+      billingPeriod,
+      subtitle: subtitle.trim(),
+      includedItems: items.split('\n').map((item) => item.trim()).filter(Boolean),
+      sortOrder: plan?.sortOrder ?? Date.now(),
+    })
+  }
+
+  return (
+    <DialogShell title={plan ? 'Editar plano' : 'Novo plano'} eyebrow="Seus serviços" onClose={onClose}>
+      <form className="form-body" onSubmit={submit}>
+        <label className="field"><span>Nome do plano</span><input autoFocus value={name} onChange={(event) => setName(event.target.value)} required /></label>
+        <label className="field"><span>Categoria</span><select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required>{categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></label>
+        <div className="form-grid">
+          <label className="field"><span>Preço (R$)</span><input inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="350,00" /></label>
+          <label className="field"><span>Tipo de cobrança</span><select value={billingPeriod} onChange={(event) => setBillingPeriod(event.target.value as Plan['billingPeriod'])}><option>Única</option><option>Mensal</option></select></label>
+        </div>
+        <label className="field"><span>Subtítulo</span><input value={subtitle} onChange={(event) => setSubtitle(event.target.value)} placeholder="Uma breve descrição do plano" /></label>
+        <label className="field"><span>O que está incluso <small>(um item por linha)</small></span><textarea rows={5} value={items} onChange={(event) => setItems(event.target.value)} placeholder={'Até 2h de cobertura\nStories em tempo real'} /></label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <FormActions onCancel={onClose} label={plan ? 'Salvar alterações' : 'Criar plano'} />
+      </form>
+    </DialogShell>
+  )
+}
+
+function CategoryForm({
+  categories,
+  category,
+  onClose,
+  onSave,
+}: {
+  categories: Category[]
+  category?: Category
+  onClose: () => void
+  onSave: (category: Category) => void
+}) {
+  const [name, setName] = useState(category?.name ?? '')
+  const [dotColorHex, setDotColorHex] = useState(category?.dotColorHex ?? '#C9402B')
+  const [backgroundColorHex, setBackgroundColorHex] = useState(category?.backgroundColorHex ?? '#FBEBCF')
+  const [textColorHex, setTextColorHex] = useState(category?.textColorHex ?? '#7A4A05')
+  const [error, setError] = useState('')
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!name.trim()) {
+      setError('Informe o nome da categoria.')
+      return
+    }
+    if (categories.some((item) => item.name.toLocaleLowerCase('pt-BR') === name.trim().toLocaleLowerCase('pt-BR') && item.id !== category?.id)) {
+      setError('Já existe uma categoria com esse nome.')
+      return
+    }
+    onSave({
+      id: category?.id ?? crypto.randomUUID(),
+      name: name.trim(),
+      dotColorHex,
+      backgroundColorHex,
+      textColorHex,
+      sortOrder: category?.sortOrder ?? categories.length,
+    })
+  }
+
+  return (
+    <DialogShell title={category ? 'Editar categoria' : 'Nova categoria'} eyebrow="Organize seus planos" onClose={onClose}>
+      <form className="form-body" onSubmit={submit}>
+        <label className="field"><span>Nome</span><input autoFocus value={name} onChange={(event) => setName(event.target.value)} required /></label>
+        <div className="color-fields">
+          <label className="field"><span>Cor do ponto</span><input type="color" value={dotColorHex} onChange={(event) => setDotColorHex(event.target.value)} /></label>
+          <label className="field"><span>Fundo do selo</span><input type="color" value={backgroundColorHex} onChange={(event) => setBackgroundColorHex(event.target.value)} /></label>
+          <label className="field"><span>Texto do selo</span><input type="color" value={textColorHex} onChange={(event) => setTextColorHex(event.target.value)} /></label>
+        </div>
+        <div className="category-preview"><span className="category-dot" style={{ backgroundColor: dotColorHex }} /><span className="plan-badge" style={{ '--category-background': backgroundColorHex, '--category-text': textColorHex } as CSSProperties}>{name || 'Prévia da categoria'}</span></div>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <FormActions onCancel={onClose} label={category ? 'Salvar alterações' : 'Criar categoria'} />
+      </form>
+    </DialogShell>
+  )
+}
+
+function PartnerForm({
+  partner,
+  onClose,
+  onSave,
+}: {
+  partner?: Partner
+  onClose: () => void
+  onSave: (partner: Partner) => void
+}) {
+  const [name, setName] = useState(partner?.name ?? '')
+  const [segment, setSegment] = useState(partner?.segment ?? '')
+  const [serviceExchange, setServiceExchange] = useState(partner?.serviceExchange ?? '')
+  const [error, setError] = useState('')
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!name.trim() || !segment.trim() || !serviceExchange.trim()) {
+      setError('Informe o nome, o segmento e a troca de serviço combinada.')
+      return
+    }
+    onSave({
+      id: partner?.id ?? crypto.randomUUID(),
+      name: name.trim(),
+      segment: segment.trim(),
+      serviceExchange: serviceExchange.trim(),
+    })
+  }
+
+  return (
+    <DialogShell title={partner ? 'Editar parceiro' : 'Novo parceiro'} eyebrow="Clientes recorrentes" onClose={onClose}>
+      <form className="form-body" onSubmit={submit}>
+        <label className="field"><span>Nome do parceiro</span><input autoFocus value={name} onChange={(event) => setName(event.target.value)} required /></label>
+        <label className="field"><span>Segmento</span><input value={segment} onChange={(event) => setSegment(event.target.value)} placeholder="Ex.: Gastronomia" required /></label>
+        <label className="field"><span>Troca de serviço combinada</span><textarea rows={4} value={serviceExchange} onChange={(event) => setServiceExchange(event.target.value)} placeholder="Descreva a troca combinada com este parceiro" required /></label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <FormActions onCancel={onClose} label={partner ? 'Salvar alterações' : 'Cadastrar parceiro'} />
+      </form>
+    </DialogShell>
+  )
+}
+
+function ConditionsForm({
+  initialValue,
+  onClose,
+  onSave,
+}: {
+  initialValue: string
+  onClose: () => void
+  onSave: (value: string) => void
+}) {
+  const [value, setValue] = useState(initialValue)
+  return (
+    <DialogShell title="Condições dos eventos" eyebrow="Informações dos seus planos" onClose={onClose}>
+      <form className="form-body" onSubmit={(event) => { event.preventDefault(); onSave(value.trim()) }}>
+        <label className="field"><span>Texto das condições</span><textarea rows={7} value={value} onChange={(event) => setValue(event.target.value)} required /></label>
+        <FormActions onCancel={onClose} label="Salvar condições" />
+      </form>
+    </DialogShell>
+  )
+}
+
+function NotificationsPanel({
+  events,
+  plans,
+  permission,
+  onRequestPermission,
+  onClose,
+}: {
+  events: EventRecord[]
+  plans: Plan[]
+  permission: string
+  onRequestPermission: () => Promise<void>
+  onClose: () => void
+}) {
+  const sampleEvent = [...events].sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0]
+  const samplePlan = sampleEvent ? plans.find((plan) => plan.id === sampleEvent.planId) : undefined
+  const sample = sampleEvent
+    ? reminderMessage(sampleEvent, samplePlan, 'atEvent')
+    : { title: 'Hoje às 15h · Aniversário da Júlia', body: 'Salão Vila Nova · Aniversário Clássico. Contrato anexado.' }
+  const permissionLabel = permission === 'granted'
+    ? 'Autorizados neste navegador'
+    : permission === 'denied'
+      ? 'Bloqueados nas permissões do navegador'
+      : permission === 'unsupported'
+        ? 'Não disponíveis neste navegador'
+        : 'Ainda não autorizados'
+  return (
+    <DialogShell title="Avisos no navegador" eyebrow="Lembretes dos seus eventos" onClose={onClose}>
+      <div className="notification-panel">
+        <p>Os avisos aparecem neste navegador enquanto a página do StoryFlow estiver aberta. O navegador pode suspender avisos se a página for fechada ou se o aparelho restringir a atividade em segundo plano.</p>
+        <div className="notification-preview">
+          <div className="notification-app"><span className="notification-app-icon"><img src="/storyflow-icon-192.png" alt="" /></span><span>STORYFLOW</span><span>agora</span></div>
+          <strong>{sample.title}</strong>
+          <p>{sample.body}</p>
+        </div>
+        <div className="permission-row"><span>Status de permissão</span><strong>{permissionLabel}</strong></div>
+        {permission !== 'granted' && permission !== 'unsupported' && (
+          <button className="button button-primary button-full" type="button" onClick={() => void onRequestPermission()}>Ativar avisos neste navegador</button>
+        )}
+        <p className="subtle-note">Os lembretes selecionados no cadastro são guardados com o evento. Para notificações confiáveis mesmo com o app fechado, será necessária uma versão instalada com suporte a notificações push.</p>
+        <button className="button button-quiet button-full" type="button" onClick={onClose}>Fechar</button>
+      </div>
+    </DialogShell>
+  )
+}
+
+export default App
