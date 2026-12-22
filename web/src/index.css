@@ -20,6 +20,12 @@
   color-scheme: light;
 }
 
+:root[data-theme="dark"] {
+  color: #f1eff2;
+  background: #17171a;
+  color-scheme: dark;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -28,6 +34,11 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+}
+
+:root[data-theme="dark"] body {
+  color: #f1eff2;
+  background: #17171a;
 }
 
 button,

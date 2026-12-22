@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { CSSProperties } from 'react'
+import type { Session } from '@supabase/supabase-js'
 import {
+  createInitialData,
   formatCurrency,
   initialsForName,
   localDateKey,
@@ -12,14 +14,30 @@ import {
   type Partner,
   type Plan,
   type Reminder,
+  type Theme,
 } from './model'
 import {
-  deleteContractFile,
-  loadAppData,
-  readContractFile,
-  saveAppData,
-  saveContractFile,
+  clearLegacyAppStorage,
+  loadLegacyAppData,
+  type LegacyDataLoad,
 } from './storage'
+import {
+  copyLegacyContracts,
+  deleteUserContracts,
+  loadUserWorkspace,
+  readUserContract,
+  saveUserContract,
+  saveUserWorkspace,
+} from './workspace'
+import {
+  applicationServerKey,
+  getVapidPublicKey,
+  removePushSubscription,
+  savePushSubscription,
+  syncPushReminders,
+  toPushReminderEvents,
+} from './push'
+import { getSupabaseClient, isSupabaseConfigured } from './supabase'
 import './App.css'
 
 type Tab = 'agenda' | 'planos' | 'parceiros'
@@ -42,6 +60,7 @@ const reminderOptions: { value: Reminder; label: string }[] = [
 
 const weekDays = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
 const maxTimeout = 2_147_000_000
+const maxContractSize = 50 * 1024 * 1024
 
 function Icon({ name, size = 20 }: { name: string; size?: number }) {
   const shared = {
@@ -60,6 +79,8 @@ function Icon({ name, size = 20 }: { name: string; size?: number }) {
     layers: <><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 12 9 5 9-5M3 16l9 5 9-5" /></>,
     users: <><path d="M16 20v-1.5a4.5 4.5 0 0 0-4.5-4.5h-3A4.5 4.5 0 0 0 4 18.5V20" /><circle cx="10" cy="7.5" r="3.5" /><path d="M16 4.2a3.5 3.5 0 0 1 0 6.6M17 14h.5a4.5 4.5 0 0 1 4.5 4.5V20" /></>,
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4" /></>,
+    moon: <path d="M20.4 15.6A8.5 8.5 0 0 1 8.4 3.6a8.5 8.5 0 1 0 12 12Z" />,
+    sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></>,
     plus: <><path d="M12 5v14M5 12h14" /></>,
     left: <path d="m15 18-6-6 6-6" />,
     right: <path d="m9 18 6-6-6-6" />,
@@ -143,10 +164,7 @@ function scheduleAt(
 }
 
 function App() {
-  const [initialLoad] = useState(() => loadAppData())
-  const [data, setData] = useState<AppData>(initialLoad.data)
-  const [storageBlocked, setStorageBlocked] = useState(initialLoad.warning !== null)
-  const [storageMessage, setStorageMessage] = useState<string | null>(initialLoad.warning)
+  const [data, setData] = useState<AppData>(() => createInitialData())
   const dataRef = useRef(data)
   const [activeTab, setActiveTab] = useState<Tab>('agenda')
   const [modal, setModal] = useState<ModalState>(null)
@@ -156,21 +174,194 @@ function App() {
   const [notificationPermission, setNotificationPermission] = useState(() =>
     'Notification' in window ? Notification.permission : 'unsupported',
   )
+  const [authSession, setAuthSession] = useState<Session | null>(null)
+  const [authReady, setAuthReady] = useState(() => !isSupabaseConfigured())
+  const [authError, setAuthError] = useState<string | null>(() =>
+    isSupabaseConfigured() ? null : 'O serviço de contas ainda não está configurado no Supabase.',
+  )
+  const [workspaceLoadedKey, setWorkspaceLoadedKey] = useState<string | null>(null)
+  const [workspaceLoadRun, setWorkspaceLoadRun] = useState(0)
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null)
+  const [legacyData, setLegacyData] = useState<LegacyDataLoad | null>(null)
+  const [migrationBusy, setMigrationBusy] = useState(false)
+  const [migrationError, setMigrationError] = useState<string | null>(null)
+  const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null)
+  const [cloudSaveStatus, setCloudSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [pushSubscribed, setPushSubscribed] = useState(false)
+  const [pushStatus, setPushStatus] = useState<'inactive' | 'syncing' | 'ready' | 'error'>('inactive')
+  const [pushError, setPushError] = useState<string | null>(null)
+  const [pushRefresh, setPushRefresh] = useState(0)
   const toastTimer = useRef<number | null>(null)
+  const pushSyncQueue = useRef<Promise<void>>(Promise.resolve())
+  const dataWriteQueue = useRef<Promise<void>>(Promise.resolve())
+  const dataWriteRun = useRef(0)
+  const pushSyncRun = useRef(0)
+  const authSessionRef = useRef<Session | null>(null)
+  const workspaceReady = Boolean(
+    authSession && workspaceLoadedKey === `${authSession.user.id}:${workspaceLoadRun}`,
+  )
+  const showToast = useCallback((message: string) => {
+    setToast(message)
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(''), 3600)
+  }, [])
 
-  const persistData = (next: AppData) => {
-    try {
-      saveAppData(next)
-      setStorageMessage(null)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Falha ao salvar no navegador.'
-      setStorageMessage(`Não foi possível salvar os dados neste navegador: ${message}`)
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return
+
+    let active = true
+    let unsubscribe: (() => void) | undefined
+    void getSupabaseClient().then(async (supabase) => {
+      if (!active) return
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (authSessionRef.current?.user.id !== session?.user.id) {
+          setPushSubscribed(false)
+          setPushStatus('inactive')
+          setPushError(null)
+          setWorkspaceLoadedKey(null)
+          setWorkspaceError(null)
+          setLegacyData(null)
+          setMigrationError(null)
+          setWorkspaceNotice(null)
+          setCloudSaveStatus('idle')
+          const freshData = createInitialData()
+          dataRef.current = freshData
+          setData(freshData)
+        }
+        authSessionRef.current = session
+        setAuthSession(session)
+        setAuthError(null)
+        setAuthReady(true)
+      })
+      unsubscribe = () => subscription.unsubscribe()
+      const { data, error } = await supabase.auth.getSession()
+      if (!active) return
+      if (error) setAuthError('Não foi possível consultar a sessão da conta.')
+      if (authSessionRef.current?.user.id !== data.session?.user.id) {
+        setPushSubscribed(false)
+        setPushStatus('inactive')
+        setPushError(null)
+        setWorkspaceLoadedKey(null)
+        setWorkspaceError(null)
+        setLegacyData(null)
+      }
+      authSessionRef.current = data.session
+      setAuthSession(data.session)
+      setAuthReady(true)
+    }).catch(() => {
+      if (!active) return
+      setAuthError('Não foi possível consultar a sessão da conta.')
+      setAuthReady(true)
+    })
+
+    return () => {
+      active = false
+      unsubscribe?.()
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    const userId = authSession?.user.id
+    if (!userId) return
+
+    let active = true
+
+    void (async () => {
+      const savedWorkspace = await loadUserWorkspace(userId)
+      if (!active) return
+      if (savedWorkspace) {
+        dataRef.current = savedWorkspace
+        setData(savedWorkspace)
+        setWorkspaceLoadedKey(`${userId}:${workspaceLoadRun}`)
+        setCloudSaveStatus('saved')
+        return
+      }
+
+      const legacy = loadLegacyAppData()
+      if (legacy.found) {
+        setLegacyData(legacy)
+        return
+      }
+
+      const initialData = createInitialData()
+      await saveUserWorkspace(userId, initialData)
+      if (!active) return
+      dataRef.current = initialData
+      setData(initialData)
+      setWorkspaceLoadedKey(`${userId}:${workspaceLoadRun}`)
+      setCloudSaveStatus('saved')
+    })().catch((error: unknown) => {
+      if (!active) return
+      setWorkspaceError(error instanceof Error
+        ? error.message
+        : 'Não foi possível carregar os dados da conta.')
+    })
+
+    return () => {
+      active = false
+    }
+  }, [authSession?.user.id, workspaceLoadRun])
+
+  useEffect(() => {
+    if (!authSession) {
+      delete document.documentElement.dataset.theme
+      return
+    }
+    document.documentElement.dataset.theme = data.theme
+  }, [authSession, data.theme])
+
+  useEffect(() => {
+    let active = true
+    if (!authSession || !('serviceWorker' in navigator) || !('PushManager' in window)) return
+
+    void (async () => {
+      const registration = await navigator.serviceWorker.getRegistration('/')
+      const subscription = await registration?.pushManager.getSubscription()
+      if (!subscription || !active) return
+      await savePushSubscription(authSession.access_token, subscription.toJSON())
+      if (active) setPushSubscribed(true)
+    })().catch(() => {
+      if (active) setPushError('Não foi possível confirmar a assinatura push deste dispositivo.')
+    })
+
+    return () => {
+      active = false
+    }
+  }, [authSession])
+
+  useEffect(() => {
+    if (!authSession || !workspaceReady || !pushSubscribed) {
+      return
+    }
+
+    const runId = ++pushSyncRun.current
+    const run = pushSyncQueue.current
+      .catch(() => undefined)
+      .then(() => syncPushReminders(
+        authSession.access_token,
+        toPushReminderEvents(data.events, data.plans),
+      ))
+    pushSyncQueue.current = run.then(() => undefined, () => undefined)
+    void run.then(() => {
+      if (pushSyncRun.current === runId) setPushStatus('ready')
+    }).catch((error: unknown) => {
+      if (pushSyncRun.current !== runId) return
+      const message = error instanceof Error
+        ? error.message
+        : 'Não foi possível sincronizar os lembretes push.'
+      setPushError(message)
+      setPushStatus('error')
+      showToast(message)
+    })
+
+    return () => {
+      if (pushSyncRun.current === runId) pushSyncRun.current += 1
+    }
+  }, [authSession, data.events, data.plans, pushSubscribed, pushRefresh, showToast, workspaceReady])
 
   useEffect(() => {
     const timers: number[] = []
-    if (notificationPermission !== 'granted') return
+    if (!workspaceReady || notificationPermission !== 'granted' || (pushSubscribed && pushStatus !== 'error')) return
 
     for (const event of data.events) {
       const plan = data.plans.find((item) => item.id === event.planId)
@@ -188,28 +379,114 @@ function App() {
       }
     }
     return () => timers.forEach(window.clearTimeout)
-  }, [data.events, data.plans, notificationPermission])
+  }, [data.events, data.plans, notificationPermission, pushSubscribed, pushStatus, workspaceReady])
 
   useEffect(() => () => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
   }, [])
 
-  const showToast = (message: string) => {
-    setToast(message)
-    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
-    toastTimer.current = window.setTimeout(() => setToast(''), 3600)
+  const updateData = (update: (current: AppData) => AppData): Promise<void> => {
+    const userId = authSessionRef.current?.user.id
+    if (!userId) return Promise.reject(new Error('Entre na sua conta para salvar alterações.'))
+
+    const runId = ++dataWriteRun.current
+    setCloudSaveStatus('saving')
+    setWorkspaceNotice(null)
+    const operation = dataWriteQueue.current.then(async () => {
+      if (authSessionRef.current?.user.id !== userId) {
+        throw new Error('A conta mudou antes de salvar. Entre novamente e tente outra vez.')
+      }
+      const previous = dataRef.current
+      const next = update(previous)
+      await saveUserWorkspace(userId, next)
+      if (authSessionRef.current?.user.id !== userId) return
+
+      if (pushSubscribed && (next.events !== previous.events || next.plans !== previous.plans)) {
+        setPushStatus('syncing')
+        setPushError(null)
+      }
+      dataRef.current = next
+      setData(next)
+    })
+    dataWriteQueue.current = operation.then(() => undefined, () => undefined)
+
+    return operation.then(() => {
+      if (runId === dataWriteRun.current && authSessionRef.current?.user.id === userId) {
+        setCloudSaveStatus('saved')
+      }
+    }).catch((error: unknown) => {
+      if (runId === dataWriteRun.current && authSessionRef.current?.user.id === userId) {
+        setCloudSaveStatus('error')
+      }
+      throw error
+    })
   }
 
-  const updateData = (update: (current: AppData) => AppData) => {
-    const next = update(dataRef.current)
-    dataRef.current = next
-    setData(next)
-    if (!storageBlocked) persistData(next)
+  const completeWorkspaceSetup = (userId: string, workspace: AppData) => {
+    if (authSessionRef.current?.user.id !== userId) return
+    dataRef.current = workspace
+    setData(workspace)
+    setWorkspaceLoadedKey(`${userId}:${workspaceLoadRun}`)
+    setLegacyData(null)
+    setMigrationError(null)
+    setCloudSaveStatus('saved')
   }
 
-  const useExampleData = () => {
-    setStorageBlocked(false)
-    persistData(dataRef.current)
+  const handleImportLegacyData = async () => {
+    const userId = authSessionRef.current?.user.id
+    if (!userId || !legacyData?.data) return
+    setMigrationBusy(true)
+    setMigrationError(null)
+    let uploadedContractIds: string[] = []
+    try {
+      const copied = await copyLegacyContracts(userId, legacyData.data)
+      uploadedContractIds = copied.uploadedContractIds
+      await saveUserWorkspace(userId, copied.data)
+      try {
+        await clearLegacyAppStorage()
+      } catch {
+        setWorkspaceNotice('Os dados foram importados, mas não foi possível remover a cópia antiga deste navegador.')
+      }
+      completeWorkspaceSetup(userId, copied.data)
+      showToast('Seus dados foram transferidos para esta conta.')
+    } catch (error) {
+      let message = error instanceof Error ? error.message : 'Não foi possível importar os dados antigos.'
+      if (uploadedContractIds.length > 0) {
+        try {
+          await deleteUserContracts(userId, uploadedContractIds)
+        } catch (cleanupError) {
+          const cleanupMessage = cleanupError instanceof Error ? cleanupError.message : 'erro desconhecido'
+          message = `${message} ${cleanupMessage}`
+        }
+      }
+      setMigrationError(message)
+    } finally {
+      setMigrationBusy(false)
+    }
+  }
+
+  const handleStartFresh = async () => {
+    const userId = authSessionRef.current?.user.id
+    if (!userId) return
+    setMigrationBusy(true)
+    setMigrationError(null)
+    const initialData = createInitialData()
+    try {
+      await saveUserWorkspace(userId, initialData)
+      try {
+        await clearLegacyAppStorage()
+      } catch {
+        setWorkspaceNotice('A conta foi criada, mas não foi possível remover os dados antigos deste navegador.')
+      }
+      completeWorkspaceSetup(userId, initialData)
+      showToast('Uma agenda nova foi criada na sua conta.')
+    } catch (error) {
+      setMigrationError(error instanceof Error
+        ? error.message
+        : 'Não foi possível iniciar uma agenda nesta conta.')
+    } finally {
+      setMigrationBusy(false)
+    }
   }
 
   const requestNotifications = async () => {
@@ -232,14 +509,99 @@ function App() {
     }
   }
 
-  const handleSaveEvent = async (draft: Omit<EventRecord, 'id' | 'contract'>, file?: File) => {
-    if (draft.reminders.length > 0 && notificationPermission === 'default') {
-      await requestNotifications()
+  const handleEnablePush = async () => {
+    if (!authSession) {
+      showToast('Entre ou crie uma conta antes de ativar as notificações push.')
+      return
     }
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      const message = 'Este navegador não oferece notificações push. Você ainda pode ativar avisos enquanto o app estiver aberto.'
+      setPushError(message)
+      showToast(message)
+      return
+    }
+
+    try {
+      const permission = Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission()
+      setNotificationPermission(permission)
+      if (permission !== 'granted') {
+        const message = permission === 'denied'
+          ? 'A permissão foi bloqueada. Altere-a nas configurações do navegador para ativar o push.'
+          : 'A permissão de notificações não foi concedida.'
+        setPushError(message)
+        setPushStatus('error')
+        return
+      }
+
+      const publicKey = await getVapidPublicKey()
+      const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+      await navigator.serviceWorker.ready
+      const subscription = await registration.pushManager.getSubscription()
+        ?? await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: applicationServerKey(publicKey),
+        })
+      await savePushSubscription(authSession.access_token, subscription.toJSON())
+      setPushError(null)
+      setPushStatus('syncing')
+      setPushSubscribed(true)
+      setPushRefresh((current) => current + 1)
+      showToast('Notificações push ativadas. Sincronizando lembretes…')
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message
+        : 'Não foi possível ativar as notificações push.'
+      setPushError(message)
+      setPushStatus('error')
+      showToast(message)
+    }
+  }
+
+  const handleDisablePush = async () => {
+    if (!authSession) return
+    try {
+      const registration = await navigator.serviceWorker.getRegistration('/')
+      const subscription = await registration?.pushManager.getSubscription()
+      if (subscription) {
+        const endpoint = subscription.endpoint
+        await subscription.unsubscribe()
+        setPushSubscribed(false)
+        setPushStatus('inactive')
+        try {
+          await removePushSubscription(authSession.access_token, endpoint)
+        } catch (error) {
+          const message = error instanceof Error
+            ? error.message
+            : 'Não foi possível remover a assinatura no servidor.'
+          setPushError(message)
+          showToast(message)
+          return
+        }
+      } else {
+        setPushSubscribed(false)
+        setPushStatus('inactive')
+      }
+      setPushError(null)
+      showToast('Notificações push desativadas neste dispositivo.')
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message
+        : 'Não foi possível desativar as notificações push.'
+      setPushError(message)
+      showToast(message)
+    }
+  }
+
+  const handleSaveEvent = async (draft: Omit<EventRecord, 'id' | 'contract'>, file?: File) => {
+    const userId = authSessionRef.current?.user.id
+    if (!userId) throw new Error('Entre na sua conta para salvar o evento.')
     let contract: ContractFile | undefined
+    let contractId: string | undefined
     if (file) {
-      const id = await saveContractFile(file)
-      contract = { id, fileName: file.name, fileSize: file.size }
+      contractId = await saveUserContract(userId, file)
+      contract = { id: contractId, fileName: file.name, fileSize: file.size }
     }
 
     const event: EventRecord = {
@@ -248,8 +610,20 @@ function App() {
       id: crypto.randomUUID(),
       contract,
     }
-    const goesToPartners = isPartnerEvent(event, data)
-    updateData((current) => ({ ...current, events: [...current.events, event] }))
+    const goesToPartners = isPartnerEvent(event, dataRef.current)
+    try {
+      await updateData((current) => ({ ...current, events: [...current.events, event] }))
+    } catch (error) {
+      if (contractId) {
+        try {
+          await deleteUserContracts(userId, [contractId])
+        } catch (cleanupError) {
+          const cleanupMessage = cleanupError instanceof Error ? cleanupError.message : 'erro desconhecido'
+          throw new Error(`${error instanceof Error ? error.message : 'O evento não foi salvo.'} ${cleanupMessage}`)
+        }
+      }
+      throw error
+    }
     setModal(null)
     setSelectedDay(null)
     setActiveTab(goesToPartners ? 'parceiros' : 'agenda')
@@ -258,7 +632,9 @@ function App() {
 
   const handleOpenContract = async (contract: ContractFile) => {
     try {
-      const file = await readContractFile(contract.id)
+      const userId = authSessionRef.current?.user.id
+      if (!userId) throw new Error('Entre na sua conta para abrir o contrato.')
+      const file = await readUserContract(userId, contract.id)
       const url = URL.createObjectURL(file)
       const link = document.createElement('a')
       link.href = url
@@ -273,29 +649,47 @@ function App() {
 
   const handleRemoveContract = async (event: EventRecord) => {
     if (!event.contract) return
+    const userId = authSessionRef.current?.user.id
+    if (!userId) return
     try {
-      await deleteContractFile(event.contract.id)
-      updateData((current) => ({
+      await updateData((current) => ({
         ...current,
         events: current.events.map((item) =>
           item.id === event.id ? { ...item, contract: undefined } : item,
         ),
       }))
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Erro desconhecido.'
+      showToast(`Não foi possível desvincular o contrato: ${detail}`)
+      return
+    }
+    try {
+      await deleteUserContracts(userId, [event.contract.id])
       showToast('Contrato removido.')
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Erro desconhecido.'
-      showToast(`Não foi possível remover o contrato: ${detail}`)
+      showToast(`O contrato foi desvinculado, mas não foi possível apagar o arquivo da conta: ${detail}`)
     }
   }
 
   const handleDeleteEvent = async (event: EventRecord) => {
+    const userId = authSessionRef.current?.user.id
+    if (!userId) return
     try {
-      if (event.contract) await deleteContractFile(event.contract.id)
-      updateData((current) => ({
+      await updateData((current) => ({
         ...current,
         events: current.events.filter((item) => item.id !== event.id),
       }))
       setModal(null)
+      if (event.contract) {
+        try {
+          await deleteUserContracts(userId, [event.contract.id])
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : 'Erro desconhecido.'
+          showToast(`Evento excluído, mas o contrato não foi removido: ${detail}`)
+          return
+        }
+      }
       showToast('Evento excluído.')
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Erro desconhecido.'
@@ -304,54 +698,131 @@ function App() {
   }
 
   const handleDeletePartner = (partner: Partner) => {
-    updateData((current) => ({
+    void updateData((current) => ({
       ...current,
       partners: current.partners.filter((item) => item.id !== partner.id),
       events: current.events.map((event) =>
         event.partnerId === partner.id ? { ...event, partnerId: '' } : event,
       ),
-    }))
-    setModal(null)
-    showToast('Parceiro excluído. Os eventos vinculados foram mantidos.')
+    })).then(() => {
+      setModal(null)
+      showToast('Parceiro excluído. Os eventos vinculados foram mantidos.')
+    }).catch((error: unknown) => {
+      showToast(error instanceof Error ? error.message : 'Não foi possível excluir o parceiro.')
+    })
   }
 
   const handleSavePlan = (plan: Plan) => {
-    updateData((current) => ({
+    void updateData((current) => ({
       ...current,
       plans: current.plans.some((item) => item.id === plan.id)
         ? current.plans.map((item) => item.id === plan.id ? plan : item)
         : [...current.plans, plan],
-    }))
-    setModal(null)
-    showToast('Plano salvo.')
+    })).then(() => {
+      setModal(null)
+      showToast('Plano salvo.')
+    }).catch((error: unknown) => {
+      showToast(error instanceof Error ? error.message : 'Não foi possível salvar o plano.')
+    })
   }
 
   const handleSaveCategory = (category: Category) => {
-    updateData((current) => ({
+    void updateData((current) => ({
       ...current,
       categories: current.categories.some((item) => item.id === category.id)
         ? current.categories.map((item) => item.id === category.id ? category : item)
         : [...current.categories, { ...category, sortOrder: current.categories.length }],
-    }))
-    setModal(null)
-    showToast('Categoria salva.')
+    })).then(() => {
+      setModal(null)
+      showToast('Categoria salva.')
+    }).catch((error: unknown) => {
+      showToast(error instanceof Error ? error.message : 'Não foi possível salvar a categoria.')
+    })
   }
 
   const handleSavePartner = (partner: Partner) => {
-    updateData((current) => ({
+    void updateData((current) => ({
       ...current,
       partners: current.partners.some((item) => item.id === partner.id)
         ? current.partners.map((item) => item.id === partner.id ? partner : item)
         : [...current.partners, partner],
-    }))
-    setModal(null)
-    showToast('Parceiro salvo.')
+    })).then(() => {
+      setModal(null)
+      showToast('Parceiro salvo.')
+    }).catch((error: unknown) => {
+      showToast(error instanceof Error ? error.message : 'Não foi possível salvar o parceiro.')
+    })
   }
 
   const handleSaveConditions = (eventConditions: string) => {
-    updateData((current) => ({ ...current, eventConditions }))
-    setModal(null)
-    showToast('Condições atualizadas.')
+    void updateData((current) => ({ ...current, eventConditions })).then(() => {
+      setModal(null)
+      showToast('Condições atualizadas.')
+    }).catch((error: unknown) => {
+      showToast(error instanceof Error ? error.message : 'Não foi possível salvar as condições.')
+    })
+  }
+
+  const handleToggleTheme = () => {
+    const theme: Theme = dataRef.current.theme === 'light' ? 'dark' : 'light'
+    void updateData((current) => ({ ...current, theme })).catch((error: unknown) => {
+      showToast(error instanceof Error ? error.message : 'Não foi possível alterar o tema.')
+    })
+  }
+
+  const handleSignOut = async () => {
+    try {
+      const client = await getSupabaseClient()
+      const { error } = await client.auth.signOut()
+      if (error) throw error
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Não foi possível sair da conta.'
+      setAuthError(message)
+      showToast(message)
+    }
+  }
+
+  if (!authReady) {
+    return <AccountStatusPage message="Verificando sua conta…" />
+  }
+
+  if (!isSupabaseConfigured() || !authSession) {
+    return <LoginScreen
+      configured={isSupabaseConfigured()}
+      error={authError}
+      onClearError={() => setAuthError(null)}
+    />
+  }
+
+  if (workspaceError) {
+    return <AccountStatusPage
+      message="Não foi possível abrir os dados desta conta."
+      detail={workspaceError}
+      actionLabel="Tentar novamente"
+      onAction={() => {
+        setWorkspaceError(null)
+        setWorkspaceLoadRun((run) => run + 1)
+      }}
+      secondaryLabel="Sair da conta"
+      onSecondary={() => void handleSignOut()}
+    />
+  }
+
+  if (legacyData) {
+    return <LegacyImportPage
+      email={authSession.user.email ?? ''}
+      dataAvailable={legacyData.data !== null}
+      warning={legacyData.warning}
+      busy={migrationBusy}
+      error={migrationError}
+      onImport={() => void handleImportLegacyData()}
+      onStartFresh={() => void handleStartFresh()}
+      onSignOut={() => void handleSignOut()}
+    />
+  }
+
+  if (!workspaceReady) {
+    return <AccountStatusPage message="Carregando os dados da sua conta…" />
   }
 
   const currentPage = activeTab === 'agenda'
@@ -361,13 +832,23 @@ function App() {
       : 'Parceiros'
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={data.theme}>
       <header className="topbar">
         <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setActiveTab('agenda') }}>
           <span className="brand-mark"><img src="/storyflow-icon-192.png" alt="" /></span>
           <span>StoryFlow</span>
         </a>
         <span className="topbar-caption">Seu trabalho, organizado com carinho.</span>
+        <button
+          className="icon-button theme-button"
+          type="button"
+          aria-label={data.theme === 'dark' ? 'Ativar modo claro' : 'Ativar modo noturno'}
+          title={data.theme === 'dark' ? 'Modo claro' : 'Modo noturno'}
+          disabled={cloudSaveStatus === 'saving'}
+          onClick={handleToggleTheme}
+        >
+          <Icon name={data.theme === 'dark' ? 'sun' : 'moon'} />
+        </button>
         <button
           className="icon-button notification-button"
           type="button"
@@ -379,14 +860,17 @@ function App() {
         </button>
       </header>
 
-      {storageMessage && (
-        <div className={`storage-banner ${storageBlocked ? 'storage-banner-warning' : ''}`} role="alert">
-          <span>{storageMessage}</span>
-          {storageBlocked && (
-            <button type="button" onClick={useExampleData}>
-              Usar exemplos
-            </button>
-          )}
+      {cloudSaveStatus === 'saving' && (
+        <div className="cloud-save-status" role="status">Salvando na sua conta…</div>
+      )}
+      {cloudSaveStatus === 'error' && (
+        <div className="storage-banner storage-banner-warning" role="alert">
+          Não foi possível salvar a última alteração na sua conta. Revise os dados e tente salvá-los novamente.
+        </div>
+      )}
+      {workspaceNotice && (
+        <div className="storage-banner storage-banner-warning" role="status">
+          {workspaceNotice}
         </div>
       )}
 
@@ -486,14 +970,22 @@ function App() {
           events={data.events}
           plans={data.plans}
           permission={notificationPermission}
+          session={authSession}
+          pushSupported={'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window}
+          pushSubscribed={pushSubscribed}
+          pushStatus={pushSubscribed && pushStatus === 'inactive' ? 'syncing' : pushStatus}
+          pushError={pushError}
           onRequestPermission={requestNotifications}
+          onEnablePush={handleEnablePush}
+          onDisablePush={handleDisablePush}
+          onSignOut={handleSignOut}
           onClose={() => setModal(null)}
         />
       )}
       {modal?.type === 'delete-event' && (
         <ConfirmActionDialog
           title="Excluir evento?"
-          description={`“${modal.event.title}” será removido${modal.event.contract ? ', incluindo o arquivo de contrato armazenado neste navegador' : ''}.`}
+          description={`“${modal.event.title}” será removido${modal.event.contract ? ', incluindo o arquivo de contrato armazenado na sua conta' : ''}.`}
           confirmLabel="Excluir evento"
           onClose={() => setModal(null)}
           onConfirm={() => { void handleDeleteEvent(modal.event) }}
@@ -512,6 +1004,209 @@ function App() {
       <div className="sr-only" aria-live="polite">{currentPage}</div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
+  )
+}
+
+function AccountStatusPage({
+  message,
+  detail,
+  actionLabel,
+  onAction,
+  secondaryLabel,
+  onSecondary,
+}: {
+  message: string
+  detail?: string
+  actionLabel?: string
+  onAction?: () => void
+  secondaryLabel?: string
+  onSecondary?: () => void
+}) {
+  return (
+    <main className="account-screen">
+      <a className="brand account-brand" href="/" aria-label="StoryFlow">
+        <span className="brand-mark"><img src="/storyflow-icon-192.png" alt="" /></span>
+        <span>StoryFlow</span>
+      </a>
+      <section className="account-card" aria-live="polite">
+        <div className="account-loading-mark"><Icon name="spark" size={25} /></div>
+        <h1>{message}</h1>
+        {detail && <p className="form-error" role="alert">{detail}</p>}
+        {!detail && <p className="account-description">Sua agenda e seus arquivos ficam protegidos na sua conta.</p>}
+        {actionLabel && onAction && (
+          <button className="button button-primary button-full" type="button" onClick={onAction}>
+            {actionLabel}
+          </button>
+        )}
+        {secondaryLabel && onSecondary && (
+          <button className="button button-quiet button-full" type="button" onClick={onSecondary}>
+            {secondaryLabel}
+          </button>
+        )}
+      </section>
+    </main>
+  )
+}
+
+function LoginScreen({
+  configured,
+  error: sessionError,
+  onClearError,
+}: {
+  configured: boolean
+  error: string | null
+  onClearError: () => void
+}) {
+  const [mode, setMode] = useState<'signIn' | 'signUp'>('signIn')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [message, setMessage] = useState('')
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setBusy(true)
+    setFormError('')
+    setMessage('')
+    onClearError()
+    try {
+      const client = await getSupabaseClient()
+      const result = mode === 'signUp'
+        ? await client.auth.signUp({
+          email: email.trim(),
+          password,
+          options: { emailRedirectTo: window.location.origin },
+        })
+        : await client.auth.signInWithPassword({ email: email.trim(), password })
+      if (result.error) {
+        setFormError(result.error.code === 'email_not_confirmed'
+          ? 'Confirme seu e-mail antes de entrar.'
+          : result.error.code === 'weak_password'
+            ? 'Escolha uma senha mais forte.'
+            : `Não foi possível ${mode === 'signUp' ? 'criar a conta' : 'entrar'}${result.error.code ? ` (${result.error.code})` : ''}.`)
+      } else if (mode === 'signUp' && !result.data.session) {
+        setMessage('Conta criada. Confira seu e-mail para confirmar o cadastro antes de entrar.')
+      } else {
+        setPassword('')
+      }
+    } catch {
+      setFormError('Não foi possível acessar o serviço de contas. Tente novamente.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="account-screen">
+      <a className="brand account-brand" href="/" aria-label="StoryFlow">
+        <span className="brand-mark"><img src="/storyflow-icon-192.png" alt="" /></span>
+        <span>StoryFlow</span>
+      </a>
+      <section className="account-card">
+        <p className="eyebrow">Seu trabalho, organizado com carinho</p>
+        <h1>{mode === 'signUp' ? 'Crie sua conta' : 'Entre na sua conta'}</h1>
+        <p className="account-description">Acesse sua agenda, planos, eventos e parceiros de qualquer dispositivo.</p>
+        {!configured ? (
+          <p className="form-error" role="alert">
+            O login ainda não está configurado. {sessionError ?? 'Configure as variáveis públicas do Supabase para continuar.'}
+          </p>
+        ) : (
+          <form className="account-form" onSubmit={(event) => void submit(event)}>
+            <label className="field">
+              <span>E-mail</span>
+              <input
+                autoComplete="email"
+                type="email"
+                value={email}
+                required
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Senha</span>
+              <input
+                autoComplete={mode === 'signUp' ? 'new-password' : 'current-password'}
+                type="password"
+                minLength={mode === 'signUp' ? 8 : undefined}
+                value={password}
+                required
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </label>
+            {(formError || sessionError) && <p className="form-error" role="alert">{formError || sessionError}</p>}
+            {message && <p className="account-success" role="status">{message}</p>}
+            <button className="button button-primary button-full" type="submit" disabled={busy}>
+              {busy ? 'Aguarde…' : mode === 'signUp' ? 'Criar conta' : 'Entrar'}
+            </button>
+            <button
+              className="button button-quiet button-full"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setMode((current) => current === 'signUp' ? 'signIn' : 'signUp')
+                setFormError('')
+                setMessage('')
+              }}
+            >
+              {mode === 'signUp' ? 'Já tenho uma conta' : 'Criar uma conta'}
+            </button>
+          </form>
+        )}
+        <p className="account-privacy">Seus dados ficam associados à sua conta e não são compartilhados com outras profissionais.</p>
+      </section>
+    </main>
+  )
+}
+
+function LegacyImportPage({
+  email,
+  dataAvailable,
+  warning,
+  busy,
+  error,
+  onImport,
+  onStartFresh,
+  onSignOut,
+}: {
+  email: string
+  dataAvailable: boolean
+  warning: string | null
+  busy: boolean
+  error: string | null
+  onImport: () => void
+  onStartFresh: () => void
+  onSignOut: () => void
+}) {
+  return (
+    <main className="account-screen">
+      <a className="brand account-brand" href="/" aria-label="StoryFlow">
+        <span className="brand-mark"><img src="/storyflow-icon-192.png" alt="" /></span>
+        <span>StoryFlow</span>
+      </a>
+      <section className="account-card">
+        <p className="eyebrow">Conta conectada · {email}</p>
+        <h1>Seus dados neste dispositivo</h1>
+        <p className="account-description">
+          {dataAvailable
+            ? 'Encontramos uma agenda antiga salva neste navegador. Escolha se deseja copiá-la para sua conta. Depois da importação, o app usará a nuvem em vez dessa cópia local.'
+            : 'Há dados antigos neste navegador, mas eles não puderam ser lidos. Você pode começar com uma agenda nova; os dados antigos serão removidos deste dispositivo.'}
+        </p>
+        {warning && <p className="form-error" role="alert">{warning}</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {dataAvailable && (
+          <button className="button button-primary button-full" type="button" disabled={busy} onClick={onImport}>
+            {busy ? 'Importando dados…' : 'Importar para minha conta'}
+          </button>
+        )}
+        <button className="button button-outline button-full" type="button" disabled={busy} onClick={onStartFresh}>
+          {busy ? 'Preparando…' : 'Começar do zero e apagar a cópia local'}
+        </button>
+        <button className="button button-quiet button-full" type="button" disabled={busy} onClick={onSignOut}>
+          Sair da conta
+        </button>
+      </section>
+    </main>
   )
 }
 
@@ -577,14 +1272,11 @@ function AgendaPage({
   }, [today.key])
   const upcoming = useMemo(() => {
     return data.events
-      .filter((event) => !isPartnerEvent(event, data) && (selectedDay
+      .filter((event) => selectedDay
         ? localDateKey(new Date(event.startsAt)) === selectedDay
-        : new Date(event.startsAt).getTime() >= today.startTime))
+        : new Date(event.startsAt).getTime() >= today.startTime)
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
-  }, [data, selectedDay, today.startTime])
-  const selectedDayHasPartnerEvent = selectedDay !== null && data.events.some((event) =>
-    isPartnerEvent(event, data) && localDateKey(new Date(event.startsAt)) === selectedDay,
-  )
+  }, [data.events, selectedDay, today.startTime])
 
   const monthTitle = formatDay(month, { month: 'long', year: 'numeric' })
   const shiftMonth = (amount: number) => onMonthChange(new Date(month.getFullYear(), month.getMonth() + amount, 1))
@@ -696,8 +1388,8 @@ function AgendaPage({
           ) : (
             <div className="empty-state surface">
               <span className="empty-icon"><Icon name="calendar" size={24} /></span>
-              <h3>{selectedDayHasPartnerEvent ? 'Permuta agendada' : selectedDay ? 'Nenhum evento neste dia' : 'Sua agenda está livre'}</h3>
-              <p>{selectedDayHasPartnerEvent ? 'Este agendamento está na aba Parceiros, separado dos serviços pagos.' : selectedDay ? 'Escolha outro dia ou veja todos os próximos eventos.' : 'Adicione um evento para começar a organizar suas coberturas.'}</p>
+              <h3>{selectedDay ? 'Nenhum evento neste dia' : 'Sua agenda está livre'}</h3>
+              <p>{selectedDay ? 'Escolha outro dia ou veja todos os próximos eventos.' : 'Adicione um evento para começar a organizar suas coberturas.'}</p>
               {!selectedDay && (
                 <button className="button button-outline" type="button" onClick={onNewEvent}>
                   <Icon name="plus" size={17} />
@@ -1108,6 +1800,10 @@ function EventForm({
 
   const chooseFile = (candidate?: File) => {
     if (!candidate) return
+    if (candidate.size > maxContractSize) {
+      setError('O contrato deve ter no máximo 50 MiB.')
+      return
+    }
     const isPdf = candidate.type === 'application/pdf' || candidate.name.toLocaleLowerCase('pt-BR').endsWith('.pdf')
     if (!isPdf && !candidate.type.startsWith('image/')) {
       setError('Escolha um arquivo PDF ou uma imagem.')
@@ -1258,7 +1954,7 @@ function EventForm({
         )}
 
         <div className="form-section">
-          <div className="form-section-heading"><div><h3>Contrato</h3><p>PDF ou foto armazenados neste navegador.</p></div></div>
+          <div className="form-section-heading"><div><h3>Contrato</h3><p>PDF ou foto guardados com segurança na sua conta (até 50 MiB).</p></div></div>
           {file ? (
             <div className="attached-file">
               <span className="file-icon"><Icon name="file" size={19} /></span>
@@ -1269,19 +1965,19 @@ function EventForm({
             <div className="file-actions">
               <label className="button button-upload">
                 <Icon name="upload" size={17} />Anexar contrato
-                <input className="visually-hidden-input" type="file" accept="application/pdf,image/*" onChange={(event) => chooseFile(event.target.files?.[0])} />
+                <input className="visually-hidden-input" type="file" accept="application/pdf,image/*" onChange={(event) => { chooseFile(event.target.files?.[0]); event.currentTarget.value = '' }} />
               </label>
               <label className="text-button camera-upload">
                 Usar câmera
-                <input className="visually-hidden-input" type="file" accept="image/*" capture="environment" onChange={(event) => chooseFile(event.target.files?.[0])} />
+                <input className="visually-hidden-input" type="file" accept="image/*" capture="environment" onChange={(event) => { chooseFile(event.target.files?.[0]); event.currentTarget.value = '' }} />
               </label>
             </div>
           )}
         </div>
 
         <fieldset className="reminder-fieldset">
-          <legend>Avisar no navegador</legend>
-          <p>Receba avisos no horário escolhido. O navegador precisa permanecer aberto.</p>
+          <legend>Avisar no celular</legend>
+          <p>Os lembretes selecionados são sincronizados na sua conta para notificações locais e push, quando ativadas.</p>
           <div className="reminder-chips">
             {reminderOptions.map((option) => (
               <button
@@ -1488,13 +2184,29 @@ function NotificationsPanel({
   events,
   plans,
   permission,
+  session,
+  pushSupported,
+  pushSubscribed,
+  pushStatus,
+  pushError,
   onRequestPermission,
+  onEnablePush,
+  onDisablePush,
+  onSignOut,
   onClose,
 }: {
   events: EventRecord[]
   plans: Plan[]
   permission: string
+  session: Session
+  pushSupported: boolean
+  pushSubscribed: boolean
+  pushStatus: 'inactive' | 'syncing' | 'ready' | 'error'
+  pushError: string | null
   onRequestPermission: () => Promise<void>
+  onEnablePush: () => Promise<void>
+  onDisablePush: () => Promise<void>
+  onSignOut: () => void
   onClose: () => void
 }) {
   const sampleEvent = [...events].sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0]
@@ -1509,20 +2221,63 @@ function NotificationsPanel({
       : permission === 'unsupported'
         ? 'Não disponíveis neste navegador'
         : 'Ainda não autorizados'
+  const pushStatusLabel = pushStatus === 'ready'
+    ? 'Ativo e sincronizado'
+    : pushStatus === 'syncing'
+      ? 'Sincronizando lembretes…'
+      : pushStatus === 'error'
+        ? 'Não foi possível sincronizar'
+        : 'Desativado neste dispositivo'
+
   return (
-    <DialogShell title="Avisos no navegador" eyebrow="Lembretes dos seus eventos" onClose={onClose}>
+    <DialogShell title="Notificações" eyebrow="Lembretes dos seus eventos" onClose={onClose}>
       <div className="notification-panel">
-        <p>Os avisos aparecem neste navegador enquanto a página do StoryFlow estiver aberta. O navegador pode suspender avisos se a página for fechada ou se o aparelho restringir a atividade em segundo plano.</p>
+        <p>Ative notificações push para receber lembretes mesmo quando o StoryFlow não estiver aberto. Seus eventos e contratos ficam salvos na sua conta. O serviço de lembretes recebe somente os dados necessários para programar cada aviso.</p>
         <div className="notification-preview">
           <div className="notification-app"><span className="notification-app-icon"><img src="/storyflow-icon-192.png" alt="" /></span><span>STORYFLOW</span><span>agora</span></div>
           <strong>{sample.title}</strong>
           <p>{sample.body}</p>
         </div>
         <div className="permission-row"><span>Status de permissão</span><strong>{permissionLabel}</strong></div>
+        <div className="push-account">
+            <div className="permission-row"><span>Conta conectada</span><strong>{session.user.email}</strong></div>
+            <p className="subtle-note">Eventos, planos, parceiros e contratos são sincronizados na nuvem e associados a esta conta. Os dados não ficam disponíveis para outros usuários.</p>
+            <div className="permission-row"><span>Estado do push</span><strong>{pushStatusLabel}</strong></div>
+            {pushError && <p className="form-error" role="alert">{pushError}</p>}
+            {pushSupported ? (
+              pushSubscribed ? (
+                <button className="button button-outline button-full" type="button" onClick={() => void onDisablePush()}>
+                  Desativar neste dispositivo
+                </button>
+              ) : (
+                <button
+                  className="button button-primary button-full"
+                  type="button"
+                  disabled={permission === 'denied'}
+                  onClick={() => void onEnablePush()}
+                >
+                  Ativar notificações push
+                </button>
+              )
+            ) : (
+              <p className="subtle-note">Este navegador não oferece push. Você pode ativar avisos locais enquanto a página estiver aberta.</p>
+            )}
+            <button className="button button-quiet button-full" type="button" onClick={onSignOut}>
+              Sair da conta
+            </button>
+        </div>
         {permission !== 'granted' && permission !== 'unsupported' && (
-          <button className="button button-primary button-full" type="button" onClick={() => void onRequestPermission()}>Ativar avisos neste navegador</button>
+          <button
+            className="button button-outline button-full"
+            type="button"
+            onClick={() => void onRequestPermission()}
+          >
+            Ativar aviso local (com a página aberta)
+          </button>
         )}
-        <p className="subtle-note">Os lembretes selecionados no cadastro são guardados com o evento. Para notificações confiáveis mesmo com o app fechado, será necessária uma versão instalada com suporte a notificações push.</p>
+        {pushSupported && (
+          <p className="subtle-note">No iPhone ou iPad, adicione o StoryFlow à Tela de Início (iOS/iPadOS 16.4 ou posterior). A entrega também depende de conexão e das permissões do aparelho.</p>
+        )}
         <button className="button button-quiet button-full" type="button" onClick={onClose}>Fechar</button>
       </div>
     </DialogShell>

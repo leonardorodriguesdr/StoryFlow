@@ -1,12 +1,13 @@
-import { createInitialData, PARTNER_CATEGORY_ID, type AppData, type Category } from './model'
+import { PARTNER_CATEGORY_ID, type AppData, type Category } from './model'
 
 const LOCAL_STORAGE_KEY = 'storymaker.web.v1'
 const DATABASE_NAME = 'storymaker-local-files'
 const DATABASE_VERSION = 1
 const CONTRACT_STORE = 'contracts'
 
-export interface LoadedData {
-  data: AppData
+export interface LegacyDataLoad {
+  data: AppData | null
+  found: boolean
   warning: string | null
 }
 
@@ -66,7 +67,12 @@ const isAppData = (value: unknown): value is AppData => {
       typeof item.planId === 'string' &&
       (item.categoryId === undefined || typeof item.categoryId === 'string')
   })
-  return categoriesValid && plansValid && partnersValid && eventsValid && typeof value.eventConditions === 'string'
+  return categoriesValid &&
+    plansValid &&
+    partnersValid &&
+    eventsValid &&
+    typeof value.eventConditions === 'string' &&
+    (value.theme === 'light' || value.theme === 'dark')
 }
 
 const addPartnerCategory = (data: AppData): AppData => {
@@ -84,7 +90,11 @@ const addPartnerCategory = (data: AppData): AppData => {
 
 const migrateAppData = (value: unknown): AppData | null => {
   if (!isRecord(value) || !Array.isArray(value.partners)) return null
-  if (isAppData(value)) return addPartnerCategory(value)
+  const normalized = {
+    ...value,
+    theme: value.theme === 'dark' ? 'dark' : 'light',
+  }
+  if (isAppData(normalized)) return addPartnerCategory(normalized)
 
   const partners = value.partners
   if (!partners.every((item) =>
@@ -95,7 +105,7 @@ const migrateAppData = (value: unknown): AppData | null => {
   )) return null
 
   const migrated = {
-    ...value,
+    ...normalized,
     partners: partners.map((item) => ({
       id: item.id,
       name: item.name,
@@ -106,27 +116,27 @@ const migrateAppData = (value: unknown): AppData | null => {
   return isAppData(migrated) ? addPartnerCategory(migrated) : null
 }
 
-export const loadAppData = (): LoadedData => {
+export const parseAppData = (value: unknown): AppData | null =>
+  migrateAppData(value)
+
+export const loadLegacyAppData = (): LegacyDataLoad => {
   try {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY)
-    if (saved === null) return { data: createInitialData(), warning: null }
+    if (saved === null) return { data: null, found: false, warning: null }
 
     const parsed: unknown = JSON.parse(saved)
     const data = migrateAppData(parsed)
     if (!data) throw new Error('O formato dos dados locais não é válido.')
 
-    return { data, warning: null }
+    return { data, found: true, warning: null }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Falha ao ler os dados locais.'
     return {
-      data: createInitialData(),
-      warning: `Não foi possível carregar seus dados salvos. A tela abriu com os exemplos, mas seus dados anteriores não foram alterados: ${message}`,
+      data: null,
+      found: true,
+      warning: `Não foi possível ler os dados antigos deste navegador: ${message}`,
     }
   }
-}
-
-export const saveAppData = (data: AppData): void => {
-  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data))
 }
 
 const openDatabase = (): Promise<IDBDatabase> =>
@@ -145,24 +155,7 @@ const openDatabase = (): Promise<IDBDatabase> =>
     request.onerror = () => reject(request.error ?? new Error('Não foi possível abrir o armazenamento de contratos.'))
   })
 
-export const saveContractFile = async (file: File): Promise<string> => {
-  const database = await openDatabase()
-  const id = crypto.randomUUID()
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(CONTRACT_STORE, 'readwrite')
-      transaction.objectStore(CONTRACT_STORE).put(file, id)
-      transaction.oncomplete = () => resolve()
-      transaction.onerror = () => reject(transaction.error ?? new Error('Não foi possível salvar o contrato.'))
-      transaction.onabort = () => reject(transaction.error ?? new Error('O salvamento do contrato foi cancelado.'))
-    })
-  } finally {
-    database.close()
-  }
-  return id
-}
-
-export const readContractFile = async (id: string): Promise<Blob> => {
+export const readLegacyContractFile = async (id: string): Promise<Blob> => {
   const database = await openDatabase()
   try {
     return await new Promise<Blob>((resolve, reject) => {
@@ -178,14 +171,18 @@ export const readContractFile = async (id: string): Promise<Blob> => {
   }
 }
 
-export const deleteContractFile = async (id: string): Promise<void> => {
+export const clearLegacyAppStorage = async (): Promise<void> => {
+  localStorage.removeItem(LOCAL_STORAGE_KEY)
+  if (!('indexedDB' in window)) return
+
   const database = await openDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(CONTRACT_STORE, 'readwrite')
-      transaction.objectStore(CONTRACT_STORE).delete(id)
+      transaction.objectStore(CONTRACT_STORE).clear()
       transaction.oncomplete = () => resolve()
-      transaction.onerror = () => reject(transaction.error ?? new Error('Não foi possível remover o contrato.'))
+      transaction.onerror = () => reject(transaction.error ?? new Error('Não foi possível limpar os arquivos antigos do navegador.'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('A limpeza dos arquivos antigos foi cancelada.'))
     })
   } finally {
     database.close()

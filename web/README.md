@@ -16,7 +16,22 @@ npm.cmd run build
 npm.cmd run lint
 ```
 
-Os planos, categorias, parceiros, eventos e condições são persistidos no navegador. Parceiros guardam a troca de serviço em texto livre. Eventos da categoria `Parceiros` podem ser salvos sem plano pago e direcionam para a aba Parceiros. Eventos vinculados a um parceiro também aparecem nessa aba, separados da lista de serviços pagos da Agenda; sem parceiro cadastrado, ficam em uma seção própria. Eventos e parceiros podem ser excluídos após confirmação. Excluir um parceiro mantém seus eventos sem vínculo, e excluir um evento também apaga seu contrato do IndexedDB local. Nenhum dado é enviado a um servidor.
+## Supabase, login e dados na nuvem
+
+O login é obrigatório. Crie a conta ou entre com e-mail e senha antes de acessar a agenda. Cada conta tem um espaço de dados próprio, protegido por Row Level Security. Eventos, planos, categorias, parceiros, condições e preferência de tema são salvos no banco Supabase; os contratos ficam em um bucket privado associado ao proprietário. O navegador guarda somente a sessão de autenticação e caches técnicos do SDK, não a cópia principal dos dados de negócio.
+
+1. Configure as variáveis de [`.env.example`](./.env.example) no `.env.local` da raiz do repositório (ou execute `vercel env pull .env.local` na raiz já vinculada). O Vite lê esse arquivo local. `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` são usadas no navegador. `SUPABASE_SECRET_KEY`, `POSTGRES_URL_NON_POOLING` e `VAPID_PRIVATE_KEY` são exclusivas do servidor/ambiente de desenvolvimento e nunca devem ser publicadas.
+2. Aplique todas as migrações de [`supabase/migrations`](./supabase/migrations) em ordem. Com o projeto vinculado e as variáveis no `.env.local`, `npm run db:migrate` executa os arquivos SQL em ordem; também é possível executar os scripts pelo SQL Editor do Supabase. Se a validação TLS falhar, use o SQL Editor em vez de desativar a validação.
+3. No Supabase Auth, configure as URLs do site e inclua origens de produção, desenvolvimento e Preview permitidas para confirmação de e-mail.
+4. Ao entrar pela primeira vez, uma cópia local antiga (se houver) é detectada e a usuária pode importá-la explicitamente ou começar com dados novos. Os contratos antigos são copiados para o bucket privado antes da limpeza local.
+
+O bucket `storyflow-contracts` limita anexos a 50 MiB e permite PDF e imagens. A exclusão de um evento remove também seu arquivo, quando possível.
+
+## Notificações push
+
+Para receber avisos com o app fechado, configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (Secret) e `VAPID_SUBJECT` no servidor. Aplique também a migração `20261222000000_push_reminders.sql`. Faça deploy na Vercel com Schedules e Queues habilitados. `npm run dev` inicia apenas o Vite; `vercel dev` executado na raiz do repositório também executa as rotas `/api`.
+
+Web Push depende de conexão e das permissões do aparelho, sem garantia absoluta de entrega. No iPhone/iPad, adicione o app à Tela de Início e use iOS/iPadOS 16.4 ou posterior.
 
 ## Vercel
 

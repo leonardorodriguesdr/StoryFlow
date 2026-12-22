@@ -1,5 +1,6 @@
 export type BillingPeriod = 'Única' | 'Mensal'
 export type Reminder = 'atEvent' | 'oneDayBefore' | 'oneWeekBefore'
+export type Theme = 'light' | 'dark'
 export const PARTNER_CATEGORY_ID = 'cat-parceiros'
 
 export interface Category {
@@ -55,6 +56,7 @@ export interface AppData {
   partners: Partner[]
   events: EventRecord[]
   eventConditions: string
+  theme: Theme
 }
 
 const eventItems = [
@@ -124,6 +126,7 @@ export const createInitialData = (): AppData => {
     partners: [],
     events: [],
     eventConditions: 'Reserva confirmada com contrato assinado e sinal. Reels oficial em até 24h; o restante, por link, em até 5 dias. Pix à vista com 5% de desconto; cartão em até 10x.',
+    theme: 'light',
   }
 }
 
